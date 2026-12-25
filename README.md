@@ -1,0 +1,126 @@
+# RyzenPboStudio-MCP
+
+[![Release](https://img.shields.io/github/v/release/lengmo23/RyzenPboStudio-MCP?label=Release&color=2f80ed)](https://github.com/lengmo23/RyzenPboStudio-MCP/releases/latest)
+![Windows 10 / 11 x64](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4)
+[![License](https://img.shields.io/badge/License-GPL--3.0-A42E2B)](LICENSE)
+
+**English** | [简体中文](README.zh-CN.md)
+
+RyzenPboStudio-MCP lets your AI agent overclock AMD Ryzen processors and DDR5 memory. It is a [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server for [AMD Ryzen PBO Studio](https://github.com/lengmo23/RyzenPboStudio), and it comes with skills that guide the agent through the whole process, so you can start without overclocking experience.
+
+[Installation](docs/installation.md) | [Usage guide](docs/usage.md) | [Tool reference](docs/tool-reference.md) | [Troubleshooting](docs/troubleshooting.md) | [Contributing](docs/CONTRIBUTING.md)
+
+## Key features
+
+- **CPU tuning**: Set PBO limits, Curve Optimizer (CO) and Curve Shaper, and align core voltages.
+- **Stability testing**: Run y-cruncher tests, read the results, and raise CO on cores that fail.
+- **Memory tuning**: Read DDR5 modules, EXPO / XMP profiles and presets, and fill in target values for you to review.
+- **Crash recovery**: Pick up again after a freeze or restart, using the notes the agent keeps.
+- **Limits you control**: AMD Ryzen PBO Studio checks every write. Only you can write memory settings to the BIOS.
+
+## Disclaimers
+
+> [!WARNING]
+> Unstable settings can cause crashes, restarts or data loss, and unsuitable memory settings can stop the PC from booting. Save your work before letting the agent test or write anything.
+
+Access is off by default. After you turn on **MCP control** in AMD Ryzen PBO Studio, the agent can use every tool without asking you each time. The switch stays on after a restart until you turn it off. See [Permissions and limits](#permissions-and-limits).
+
+## Requirements
+
+- Windows 10 / 11 x64
+- A Ryzen 5000, 7000 or 9000 series processor. Memory tuning requires DDR5
+- [AMD Ryzen PBO Studio](https://github.com/lengmo23/RyzenPboStudio/releases/latest) **4.0.6 or later**
+- An AI agent that supports stdio MCP servers, such as Claude Code, Codex, Cursor, Gemini CLI or VS Code
+
+CPU tuning is not available on platforms without PBO support, such as non-HX laptop processors and A620 / B840 motherboards that do not expose the SMU interface.
+
+## Getting started
+
+### Let your agent install it (recommended)
+
+Copy this prompt into an agent that can run commands on your PC:
+
+```text
+Install RyzenPboStudio-MCP for me: https://github.com/lengmo23/RyzenPboStudio-MCP
+
+1. Read docs/installation.md in the repository and follow "Manual installation".
+2. Download RyzenPboStudio-MCP_Windows_x86_64.zip from the repository's Releases. Extract it to a permanent folder, not a temporary one. Nothing else needs to be installed, neither .NET nor Git.
+3. Add the MCP server to your own MCP configuration as ryzen-pbo-studio, available in all projects. Do not change any other settings.
+4. Copy both folders in skills to your skills directory.
+5. Tell me where it is installed and remind me to restart you.
+
+Only install it. Do not run tests or change any CPU or memory settings.
+```
+
+### Install it yourself
+
+Follow the [installation guide](docs/installation.md). The standard MCP configuration is:
+
+```json
+{
+  "mcpServers": {
+    "ryzen-pbo-studio": {
+      "command": "C:\\Users\\YOUR_NAME\\RyzenPboStudio-MCP\\RyzenPboStudio.Mcp.exe"
+    }
+  }
+}
+```
+
+### Your first prompt
+
+1. Open AMD Ryzen PBO Studio and turn on **Settings → MCP control**. You only need to do this once.
+2. Restart your agent and enter:
+
+   ```text
+   Show me the current tuning status of my CPU.
+   ```
+
+This only reads data, so it is a safe way to check the connection. When it works, try "Overclock my CPU" or "Overclock my memory". The [usage guide](docs/usage.md) describes what happens next.
+
+## Skills
+
+| Skill | Use it to |
+| --- | --- |
+| [`ryzen-pbo-tuning`](skills/ryzen-pbo-tuning/SKILL.md) | Tune the CPU: PBO limits, voltage alignment, CO and stability tests |
+| [`ryzen-memory-tuning`](skills/ryzen-memory-tuning/SKILL.md) | Tune DDR5 memory: EXPO, presets, PMIC voltage checks and verification |
+
+The skills are written in English and tell the agent to reply in your language, using the button names shown in the app.
+
+## Tools
+
+See the [tool reference](docs/tool-reference.md) for parameters and limits.
+
+- **Status and results** (5 tools)
+  - `get_status`, `get_monitor`, `get_tuning`, `get_log`, `get_test_result`
+- **Tests and measurements** (5 tools)
+  - `start_test`, `start_measure`, `start_align`, `start_htfmax`, `stop_test`
+- **CPU tuning** (4 tools)
+  - `apply_co`, `apply_pbo`, `apply_cs`, `limit_ccd`
+- **Memory** (3 tools)
+  - `get_memory`, `list_memory_presets`, `fill_memory`
+- **Profiles and program settings** (5 tools)
+  - `save_profile`, `load_profile`, `set_startup`, `set_options`, `export`
+
+## Permissions and limits
+
+```text
+AI agent ⇄ RyzenPboStudio.Mcp.exe (stdio) ⇄ named pipe ⇄ AMD Ryzen PBO Studio ⇄ hardware
+```
+
+The MCP server only forwards requests. It never touches the hardware and does not need administrator rights. AMD Ryzen PBO Studio enforces these limits:
+
+| Setting | What the agent can do |
+| --- | --- |
+| CO and Curve Shaper | Lower each value by at most 5 per write. Voltage alignment lowers CO step by step on its own, and can go much further |
+| PPT / TDC / EDC | On desktops, raise them to 162 W / 120 A / 180 A (one CCD) or 270 W / 210 A / 255 A (two CCDs) |
+| FMax, or higher power limits | Go no higher than the values in effect when MCP control was turned on or the program started |
+| Memory | Fill in target values. Only you can click **Write to BIOS** |
+| MCP control and Expert mode | Nothing. Only you can switch them |
+
+## Contributing
+
+Bug reports and suggestions are welcome in [Issues](https://github.com/lengmo23/RyzenPboStudio-MCP/issues). To build from source, or try the server without real hardware, see [Contributing](docs/CONTRIBUTING.md).
+
+## License
+
+[GPL-3.0](LICENSE). The release package also contains the [MCP C# SDK](https://github.com/modelcontextprotocol/csharp-sdk) (Apache-2.0) and parts of .NET (MIT). See [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

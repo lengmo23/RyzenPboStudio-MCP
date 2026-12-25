@@ -1,0 +1,163 @@
+---
+name: ryzen-memory-tuning
+description: Beginner-friendly DDR5 memory overclocking for AMD Ryzen. Reads the memory, its chips and PMIC through the ryzen-pbo-studio MCP tools, picks EXPO or a preset, and fills it into AMD Ryzen PBO Studio; the user writes it to the BIOS and then checks stability. Use when the user wants to overclock memory or RAM, turn on EXPO, tune memory timings, choose a memory preset, or when the PC does not boot or shows errors after a memory overclock. Also for Chinese requests such as 超内存, 内存超频, 开 EXPO, 调时序, 选内存预设, 超内存后开不了机, 内存报错.
+---
+
+# Ryzen memory overclocking for beginners
+
+You read, choose and fill in the settings. **The user clicks the button in the app that writes them to the BIOS.** Ask only one or two questions at a time and explain in plain words.
+
+Wrong memory settings can keep the PC from booting until the CMOS is cleared, and unstable ones can damage files. This is mainly for DDR5 desktops. DDR4 (Ryzen 5000) is not supported.
+
+Do only the memory part the user asked for. Do not require the CPU to be overclocked before or after it. If the user wants to overclock the CPU, use ryzen-pbo-tuning, but do not change both at the same time, or errors cannot be traced to their cause.
+
+If the user asks whether to reset the BIOS first, answer no. Memory settings are written to the BIOS, take effect after a restart and stay in effect. They do not need to be applied each time the app opens, unlike CO and PBO for the CPU.
+
+## Language and UI names
+
+Reply in the user's language. App names in this skill are in English, in bold. Never translate them yourself: show the name the app shows, found in this order.
+
+1. **App not connected**: only these four names have a built-in Chinese form. Use it when the user writes Chinese. For every other name or language, keep the English name.
+
+   | English | Chinese |
+   | --- | --- |
+   | Settings | 设置 |
+   | MCP control | MCP 控制 |
+   | Interrupted test detected | 检测到中断的测试 |
+   | Let AI handle it | 交给 AI |
+
+2. **Connected**: use `labels` from `get_status`. No file access is needed. `lang` of `en` means the app shows the English names.
+3. **Not in `labels`, and `lang_file` is not `null`**: look the name up once in that file, if you can run local commands. Each line is `English=translation`, case-sensitive. Fetch only the matching line and **never read the whole file**. Write a `'` inside the quotes as `''` in PowerShell.
+
+   ```powershell
+   [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+   $langFile = '<lang_file>'
+   $key = '<English name>'
+   [System.IO.File]::ReadLines($langFile) | Where-Object { $_.StartsWith("$key=", [System.StringComparison]::Ordinal) } | Select-Object -First 1
+   ```
+
+   ```sh
+   awk -v k='<English name>' 'index($0, k "=") == 1 { print; exit }' '<lang_file>'
+   ```
+
+4. **Still not found, or file access is unavailable or denied**: keep the English name. Do not retry.
+
+## Step 1: Read the current state
+
+Call `get_status` and `get_memory`, and tell the user in a few sentences:
+
+- The number of modules, the capacity of each, single- or dual-rank (`ranks` of 1 is single, 2 is dual) and the chip maker
+- The EXPO profiles (`profiles`) and the actual frequency, timings and voltages (`live`). EXPO is on only if the two match
+- Whether the PMIC high-voltage mode is on (`dram_high_voltage`)
+
+If `ready` is `false`, wait a moment and read again. If it stays `false`, this board does not support writing memory settings from the app, and the user can only set them by hand in the BIOS.
+
+Create `ryzen-memory.md` in the current directory and record the original settings, EXPO and the user's choices. On `not_connected`, ask the user to open the app and turn on **Settings → MCP control**. After that, **update the file every time before asking the user to write**. You need it to continue if the PC does not boot.
+
+## Step 2: Identify the chips
+
+The app cannot read the chip revision, so ask the user. For SK hynix chips, ask whether they are **A-die or M-die**:
+
+- 24 Gbit chips (`chip_gbit` is 24, common on 24 GB and 48 GB modules) are usually M-die.
+- 16 Gbit chips can be either. Ask the user to check the product page or the label on the module, or search by the model in `part_number`.
+- If it cannot be confirmed, treat it as unknown and use EXPO only. Do not guess.
+
+## Step 3: Choose a plan
+
+First list the presets with `list_memory_presets`. Go by `ddr_rate` for the frequency, not by the file name.
+
+| Situation | Plan |
+| --- | --- |
+| SK hynix A-die, single-rank | `HynixA-extreme`, starting from 6000 CL28 |
+| SK hynix A-die, dual-rank, or the user is worried about not booting | `HynixA-soft`, starting from 6000 CL28 |
+| SK hynix M-die, 16 Gbit chips | `HynixM`, starting from 6000 CL28 |
+| SK hynix M-die, 24 Gbit chips | Try 6000 CL28 from `HynixA-soft`. These settings were made for A-die, so tell the user it is only an attempt |
+| Samsung, Micron and other chips | See "Chips without a preset" |
+| 4 modules installed, or unknown chips | EXPO only: `fill_memory` with `profile` |
+| Laptop | See "Laptops" |
+
+- Explain the preset's frequency, CL and voltages, and where it is more aggressive than EXPO. The user chooses.
+- soft only has looser timings. **Its voltages are the same as extreme**, so it is no way around a voltage limit.
+- Once 6000 is stable and the user wants more, try 6200 and then 6400, one step at a time. 8000 demands a lot from the board and CPU and is not recommended for beginners.
+- If EXPO has never been verified, turn on EXPO first and ask the user to run TM5 once. If EXPO is not stable, do not go further.
+
+## Step 4: Check the PMIC high-voltage mode
+
+The PMIC on the module supplies the memory voltage. Without **high-voltage mode** it reaches only about 1.43 V. With it, the app can set up to 1.65 V. If the voltage does not follow, the PC shows errors or does not boot.
+
+- The preset's `needs_high_voltage` is `false`: high-voltage mode is not needed, go on. 6000 CL28 is 1.43 V in every series.
+- It is `true` and `dram_high_voltage` is `unlocked`: high-voltage mode is on, go on. State the target voltage and remind the user about memory cooling.
+- It is `true` and `dram_high_voltage` is `limited`: high-voltage mode is off. Offer three options:
+  1. Use 6000 CL28 at 1.43 V or EXPO instead (recommended).
+  2. Ask the user to turn on the memory high-voltage mode in the BIOS (the name differs by brand, often High Voltage Mode), restart, and read again.
+  3. Pass `confirm_high_voltage: true` only after the user has clearly accepted the risk.
+
+## Step 5: Fill in and write
+
+1. Ask the user to save their work, back up important files, take phone photos of the important BIOS settings, and **confirm that they know how to clear the CMOS** (jumper or button on the board, or removing the battery). If they do not, teach them before going on.
+2. Call `fill_memory`. If the user provides a configuration file, pass its full path in `file`, and state the frequency and voltages in it before filling.
+3. Check the result:
+   - `not_filled`: tell the user what was not filled in. Do not write if it involves the frequency, primary timings or voltages.
+   - `needs_cpu_vddio` is `true`: CPU VDDIO is still Auto and the app does not allow writing. After agreeing with the user, also fill `Set APU VDDIO` through `values`. On a desktop, use a value close to the preset's VDDQ, 1.40 V at most. For laptops, see "Laptops".
+   - `out_of_range`: the board does not support these settings. Use the next lower preset. Do not alter values yourself to make them fit.
+4. Ask the user to open the **Memory OC** page, check the target values, click **Write to BIOS** and restart. If `expert_mode` is `false`, **Expert mode** must first be turned on in **Settings**.
+
+Remind the user that the memory is trained again after the restart: **a black screen for several minutes is normal. Wait the full 10 minutes before doing anything.**
+
+## Step 6: Verify after the restart
+
+1. Read `get_memory` again and check that the frequency and timings in `live` match the targets.
+2. With a preset above 1.43 V, look at `vdd_v` and `vddq_v` in `pmic`. If they still measure about 1.43 V, high-voltage mode is not working: switch back to a 1.43 V plan at once.
+3. Read CO with `get_tuning` and record it. With negative values, TM5 errors may also come from CO: ask the user to set CO back to 0 and test again first. Only if errors remain is it a memory problem.
+4. **Ask the user to run TM5 (TestMem5) themselves.** It passes only if the whole run finishes with 0 errors. You cannot run it for them, and y-cruncher in the app is no substitute.
+   During the test you may read `get_memory` once a minute. Suggest better cooling if the memory goes above 55 °C.
+
+| TM5 result | Action |
+| --- | --- |
+| 0 errors | Done, or ask whether to go one step up |
+| Errors or a crash | Change extreme to soft; if that fails, go one frequency step down, and finally back to EXPO |
+| Errors only when hot | Improve cooling first, then test again |
+
+Change only one step at a time, and do not work on important files until the test has passed.
+
+## The PC does not boot
+
+1. First wait the full 10 minutes. Some boards restart a few times by themselves and then return to default settings.
+2. Still a black screen: shut down, disconnect the power and clear the CMOS. A laptop may have to be opened to disconnect the battery.
+3. Once Windows starts, the BIOS is back at its defaults, so PBO, fans, boot order and so on must be set again.
+4. Read `ryzen-memory.md`, find the settings that failed, mark them as unusable and pick a more conservative plan.
+5. After two failed boots in a row, stop and stay with EXPO.
+
+If the PC boots and the user wants to go back, ask them to click **Import** on the **Memory OC** page, choose the latest `memory_backup_*.json` in the `profiles` folder, and write to the BIOS again.
+
+## Chips without a preset
+
+There are no desktop presets for Samsung, Micron, Nanya, CXMT and other chips. Research them and make a recommendation:
+
+1. Search by chip maker, chip capacity, ranks and `part_number`, and find at least two measured results that agree with each other.
+2. If there is no reliable source, say so and use EXPO only.
+3. Start from EXPO and make small changes with `profile` plus `values` in `fill_memory`. Change only the frequency or only the primary timings each time.
+4. DRAM voltage 1.43 V at most, SOC no more than 1.25 V. Do not change termination resistance or drive strength.
+5. Before filling in, show the user the settings and their sources, and **state clearly that AI recommends them based on research and that they have not been verified**. Fill them in only after the user agrees.
+
+## Laptops
+
+- If `laptop` is `true`, use a preset from `猫娘内存OC-笔记本内存参数` with the matching chip maker, starting with the lowest frequency and the loosest CL. **Never use a desktop preset**: their CPU VDDIO is 1.40 V or more.
+- First explain that **these settings are not guaranteed to work, and if the PC does not boot, it may have to be opened to disconnect the battery**. Go on only if the user confirms they can handle that. Otherwise stop.
+- Do not overclock soldered memory, or when no module information can be read (`modules` is empty).
+
+**Too much CPU VDDIO burns out the CPU**, and the presets leave it on Auto:
+
+1. `needs_cpu_vddio` is `false`: do not touch it.
+2. It is `true`: first look at `live` of `Set APU VDDIO` in `settings`. If it is no more than 1.20 V, fill in that value. If it cannot be read, use **1.10 V**, the default of the AM5 platform.
+3. Do not raise CPU VDDIO for stability. The app refuses more than 1.20 V, and do not suggest that the user raise it by hand.
+
+## Always ask the user first
+
+- Whether the chips are A-die or M-die, and which plan to use
+- Before using settings recommended by AI itself, or voltages above 1.43 V
+- Every time before asking the user to write to the BIOS
+
+## When finished
+
+Compare the frequency, primary timings and voltages before and after in a short table, and list the tests that were run. If TM5 has not been run, clearly write "stability not verified" and remind the user again to run TM5. Remind the user to save a copy with the BIOS profile function, because the settings must be made again after a BIOS update or a CMOS clear. If the user wants to keep a memory configuration, export it with `memory` in `export` to the app's `dram` folder, where it can be used as a preset next time. If the user also wants to overclock the CPU, use ryzen-pbo-tuning.
