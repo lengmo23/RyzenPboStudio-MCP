@@ -75,4 +75,4 @@ Changes to a tool should also update the [tool reference](tool-reference.md) and
 | Title | `Ryzen PBO Studio MCP 1.0.0` |
 | Package | `RyzenPboStudio-MCP_Windows_x86_64.zip`, always the same name so the download links keep working |
 | Checksum | `RyzenPboStudio-MCP_1.0.0_checksums.txt` (SHA-256) |
-| Notes | **Highlights** with a Chinese translation, **What's Changed** with one line per change, and **Full Changelog** with a link such as `compare/v1.0.0...v1.0.1` |
+| Notes | **Highlights**, **What's Changed** with one line per change, and **Full Changelog** with a link such as `compare/v1.0.0...v1.0.1` |
