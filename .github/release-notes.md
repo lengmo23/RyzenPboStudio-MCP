@@ -5,7 +5,7 @@
 - **You stay in control:** access is off until you turn on **MCP control** in the app, which also enforces the limits. Only you can write settings to the BIOS.
 - **Nothing else to install:** a single native EXE that needs neither .NET nor administrator rights.
 
-Requires Windows 10 / 11 x64 and [AMD Ryzen PBO Studio](https://github.com/lengmo23/RyzenPboStudio/releases/latest) **4.0.6 or later**. See the [installation guide](https://github.com/lengmo23/RyzenPboStudio-MCP/blob/main/docs/installation.md).
+Requires Windows 10 / 11 x64 and [AMD Ryzen PBO Studio](https://github.com/lengmo23/RyzenPboStudio/releases/latest) **4.1.0 or later**. See the [installation guide](https://github.com/lengmo23/RyzenPboStudio-MCP/blob/main/docs/installation.md).
 
 ## What's Changed
 

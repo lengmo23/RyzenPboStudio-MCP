@@ -26,7 +26,7 @@ MCP Server 只转发请求，不访问硬件，也不需要管理员权限。范
 ## 需要
 
 - Windows 10 / 11 x64，Ryzen 5000 / 7000 / 9000 系列处理器。内存超频只支持 DDR5
-- AMD Ryzen PBO Studio **4.0.6 或更高版本**
+- AMD Ryzen PBO Studio **4.1.0 或更高版本**
 - 任意支持 stdio MCP 的 AI Agent，例如 Claude Code、Codex
 
 不支持 PBO 的平台不能超 CPU，例如非 HX 的笔记本处理器和未开启 SMU 接口的 A620 / B840 主板。

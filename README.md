@@ -29,7 +29,7 @@ Access is off by default. After you turn on **MCP control** in AMD Ryzen PBO Stu
 
 - Windows 10 / 11 x64
 - A Ryzen 5000, 7000 or 9000 series processor. Memory tuning requires DDR5
-- [AMD Ryzen PBO Studio](https://github.com/lengmo23/RyzenPboStudio/releases/latest) **4.0.6 or later**
+- [AMD Ryzen PBO Studio](https://github.com/lengmo23/RyzenPboStudio/releases/latest) **4.1.0 or later**
 - An AI agent that supports stdio MCP servers, such as Claude Code, Codex, Cursor, Gemini CLI or VS Code
 
 CPU tuning is not available on platforms without PBO support, such as non-HX laptop processors and A620 / B840 motherboards that do not expose the SMU interface.
