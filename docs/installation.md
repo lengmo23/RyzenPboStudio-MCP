@@ -1,5 +1,7 @@
 # Installation
 
+**English** | [简体中文](zh-CN/installation.md)
+
 - [Manual installation](#manual-installation)
 - [Client configuration](#client-configuration)
 - [Updating](#updating)

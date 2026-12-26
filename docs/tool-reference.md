@@ -1,5 +1,7 @@
 # Tool reference
 
+**English** | [简体中文](zh-CN/tool-reference.md)
+
 The agent chooses these tools by itself. You do not need to call them by name.
 
 **Read-only** tools never change anything. **Can affect the system** marks tools that write settings or can crash the PC when settings are unstable. All limits are enforced by AMD Ryzen PBO Studio.

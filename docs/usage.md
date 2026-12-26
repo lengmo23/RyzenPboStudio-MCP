@@ -1,5 +1,7 @@
 # Usage guide
 
+**English** | [简体中文](zh-CN/usage.md)
+
 - [Before you start](#before-you-start)
 - [CPU overclocking](#cpu-overclocking)
 - [Memory overclocking](#memory-overclocking)

@@ -1,5 +1,7 @@
 # Troubleshooting
 
+**English** | [简体中文](zh-CN/troubleshooting.md)
+
 ## `not_connected`
 
 The MCP server cannot reach AMD Ryzen PBO Studio. Check that:

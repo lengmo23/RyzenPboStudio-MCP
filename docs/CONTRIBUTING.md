@@ -1,5 +1,7 @@
 # Contributing
 
+**English** | [简体中文](zh-CN/CONTRIBUTING.md)
+
 Report bugs and suggest features in [Issues](https://github.com/lengmo23/RyzenPboStudio-MCP/issues). For problems with AMD Ryzen PBO Studio itself, use [its repository](https://github.com/lengmo23/RyzenPboStudio/issues).
 
 ## Repository layout
@@ -56,7 +58,7 @@ The MCP server and the skills share the `<Version>` in `RyzenPboStudio.Mcp.cspro
 | New tools or workflows | `1.0.1` → `1.1.0` |
 | A newer AMD Ryzen PBO Studio is required | `1.1.0` → `2.0.0` |
 
-Changes to a tool should also update the [tool reference](tool-reference.md) and both README files.
+Changes to a tool should also update the [tool reference](tool-reference.md) and the README, in English and Chinese.
 
 ## Releases
 
