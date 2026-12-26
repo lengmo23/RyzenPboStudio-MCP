@@ -22,6 +22,8 @@ RyzenPboStudio-MCP lets your AI agent overclock AMD Ryzen processors and DDR5 me
 
 > [!WARNING]
 > Unstable settings can cause crashes, restarts or data loss, and unsuitable memory settings can stop the PC from booting. Save your work before letting the agent test or write anything.
+>
+> **AI is not always right.** Its suggestions and conclusions are for reference only. Go by how stable your PC actually is in stress tests and everyday use. If you see errors, blue screens or restarts, go back to the last stable settings, and check every value yourself before writing memory settings to the BIOS.
 
 Access is off by default. After you turn on **MCP control** in AMD Ryzen PBO Studio, the agent can use every tool without asking you each time. The switch stays on after a restart until you turn it off. See [Permissions and limits](#permissions-and-limits).
 
