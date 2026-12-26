@@ -172,7 +172,7 @@ public sealed class StudioTools(StudioClient studio)
     public Task<CallToolResult> ListMemoryPresets(CancellationToken ct) => Run("list_memory_presets", null, true, ct);
 
     [McpServerTool(Name = "fill_memory", Destructive = false, OpenWorld = false)]
-    [Description("Fills in targets on the program's MEMORY page and writes nothing: the user checks them there and clicks Write to BIOS. Every call starts over from the BIOS settings and replaces earlier targets. Refused as a whole when a value is outside the BIOS range.")]
+    [Description("Fills in targets on the program's MEMORY page and writes nothing: the user checks them there and clicks Write to BIOS. Every call starts over from the BIOS settings and replaces earlier targets. Refused as a whole when a value is outside the BIOS range. On a desktop, profile also fills CPU VDDIO with 1.40 V. needs_cpu_vddio = true means a desktop would boot at the default CPU VDDIO of 1.10 V and most likely fail: fill again with Set APU VDDIO in values, 1.40 V by default and 1.50 V at most, before the user writes.")]
     public async Task<CallToolResult> FillMemory(
         [Description("EXPO / XMP profile number from get_memory. Give only one of profile, preset and file")] int? profile = null,
         [Description("Preset name from list_memory_presets")] string? preset = null,

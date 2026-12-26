@@ -98,7 +98,7 @@ The PMIC on the module supplies the memory voltage. Without **high-voltage mode*
 2. Call `fill_memory`. If the user provides a configuration file, pass its full path in `file`, and state the frequency and voltages in it before filling.
 3. Check the result:
    - `not_filled`: tell the user what was not filled in. Do not write if it involves the frequency, primary timings or voltages.
-   - `needs_cpu_vddio` is `true`: CPU VDDIO is still Auto and the app does not allow writing. After agreeing with the user, also fill `Set APU VDDIO` through `values`. On a desktop, use a value close to the preset's VDDQ, 1.40 V at most. For laptops, see "Laptops".
+   - `needs_cpu_vddio` is `true` (desktop only): the targets do not include CPU VDDIO, for example with a configuration file or single values. The board would use its 1.10 V default, and the PC will most likely not boot. After agreeing with the user, call `fill_memory` again with the same parameters plus `Set APU VDDIO` in `values`: **1.40 V by default, 1.50 V at most**. The app refuses more. **Do not ask the user to write until it is `false`.** The app only warns about this and does not stop the user. With `profile`, the app fills in 1.40 V itself: tell the user, because EXPO does not define this voltage.
    - `out_of_range`: the board does not support these settings. Use the next lower preset. Do not alter values yourself to make them fit.
 4. Ask the user to open the **Memory OC** page, check the target values, click **Write to BIOS** and restart. If `expert_mode` is `false`, **Expert mode** must first be turned on in **Settings**.
 
@@ -146,11 +146,7 @@ There are no desktop presets for Samsung, Micron, Nanya, CXMT and other chips. R
 - First explain that **these settings are not guaranteed to work, and if the PC does not boot, it may have to be opened to disconnect the battery**. Go on only if the user confirms they can handle that. Otherwise stop.
 - Do not overclock soldered memory, or when no module information can be read (`modules` is empty).
 
-**Too much CPU VDDIO burns out the CPU**, and the presets leave it on Auto:
-
-1. `needs_cpu_vddio` is `false`: do not touch it.
-2. It is `true`: first look at `live` of `Set APU VDDIO` in `settings`. If it is no more than 1.20 V, fill in that value. If it cannot be read, use **1.10 V**, the default of the AM5 platform.
-3. Do not raise CPU VDDIO for stability. The app refuses more than 1.20 V, and do not suggest that the user raise it by hand.
+**Too much CPU VDDIO burns out the CPU**, and the presets leave it on Auto. Do not fill it in and do not raise it for stability. The app refuses more than 1.20 V, and do not suggest that the user raise it by hand. The desktop rule for `needs_cpu_vddio` does not apply here.
 
 ## Always ask the user first
 

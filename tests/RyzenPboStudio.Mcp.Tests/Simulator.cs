@@ -19,7 +19,7 @@ internal sealed class Simulator(string pipeName) : IDisposable
     private readonly List<string> _log = ["Simulator started"];
     private JsonObject? _test;
     private JsonObject? _align;   // Latest run when it was an alignment.
-    private readonly Dictionary<string, string> _memory = new() { ["Set Mem Clock"] = "DDR5-4800", ["Set Tcl"] = "40", ["Set VDDIO"] = "1.100" };
+    private readonly Dictionary<string, string> _memory = new() { ["Set Mem Clock"] = "DDR5-4800", ["Set Tcl"] = "40", ["Set VDDIO"] = "1.100", ["Set APU VDDIO"] = "1.100" };
     private readonly Dictionary<string, string> _memoryTargets = [];
     private int _limit;           // CCD0 limit in MHz, 0 for none.
     private DateTime _testEnds;
@@ -281,8 +281,8 @@ internal sealed class Simulator(string pipeName) : IDisposable
         }
         else switch ((int?)p["profile"], (string?)p["preset"])
         {
-            case (1, null): Fill(6000, 36, "1.350"); break;
-            case (null, "Sim/6000-CL30"): Fill(6000, 30, "1.400"); break;
+            case (1, null): Fill(6000, 36, "1.350"); target["Set APU VDDIO"] = "1.400"; break;
+            case (null, "Sim/6000-CL30"): Fill(6000, 30, "1.400"); target["Set APU VDDIO"] = "1.400"; break;
             case (null, "Sim/6400-CL28"):
                 if (p["confirm_high_voltage"]?.GetValue<bool>() != true) throw new Refusal("voltage_unconfirmed", "DRAM voltage 1.500 V is above 1.43 V and the BIOS reports high voltage as limited.");
                 Fill(6400, 28, "1.500");
@@ -298,7 +298,7 @@ internal sealed class Simulator(string pipeName) : IDisposable
         }
         _memoryTargets.Clear();
         foreach (var (k, v) in target) _memoryTargets[k] = v;
-        return new JsonObject { ["written_to_bios"] = false, ["changes"] = new JsonArray(target.Select(t => (JsonNode)new JsonObject { ["function"] = t.Key, ["bios"] = _memory[t.Key], ["target"] = t.Value }).ToArray()), ["not_filled"] = new JsonArray(), ["needs_cpu_vddio"] = false, ["expert_mode"] = false };
+        return new JsonObject { ["written_to_bios"] = false, ["changes"] = new JsonArray(target.Select(t => (JsonNode)new JsonObject { ["function"] = t.Key, ["bios"] = _memory[t.Key], ["target"] = t.Value }).ToArray()), ["not_filled"] = new JsonArray(), ["needs_cpu_vddio"] = target.ContainsKey("Set Mem Clock") && !target.ContainsKey("Set APU VDDIO"), ["expert_mode"] = false };
     }
 
     private JsonNode Result()

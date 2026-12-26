@@ -205,7 +205,7 @@ Memory presets that come with the program or were saved by the user, with data r
 
 ### `fill_memory`
 
-Fills in targets on the program's MEMORY page and writes nothing: the user checks them there and clicks Write to BIOS. Every call starts over from the BIOS settings and replaces earlier targets. Refused as a whole when a value is outside the BIOS range.
+Fills in targets on the program's MEMORY page and writes nothing: the user checks them there and clicks Write to BIOS. Every call starts over from the BIOS settings and replaces earlier targets. Refused as a whole when a value is outside the BIOS range. On a desktop, profile also fills CPU VDDIO with 1.40 V. needs_cpu_vddio = true means a desktop would boot at the default CPU VDDIO of 1.10 V and most likely fail: fill again with Set APU VDDIO in values, 1.40 V by default and 1.50 V at most, before the user writes.
 
 **Parameters:**
 
