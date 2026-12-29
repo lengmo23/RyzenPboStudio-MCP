@@ -13,8 +13,9 @@ if (args.Contains("--serve"))
     return 0;
 }
 
-// A path to RyzenPboStudio.Mcp.exe tests that build, for example one from a release package.
-string? exe = args.FirstOrDefault();
+// --check-docs [repository root] only needs the tool list. A path tests a packaged EXE.
+bool checkDocs = args.FirstOrDefault() == "--check-docs";
+string? exe = checkDocs ? null : args.FirstOrDefault();
 
 int passed = 0, failed = 0;
 void Check(string name, bool ok, string? detail = null)
@@ -50,6 +51,8 @@ async Task Fails(string name, string tool, object? args, string code)
 }
 
 var tools = await mcp.ListToolsAsync();
+if (checkDocs) return Documentation.Check(args.ElementAtOrDefault(1) ?? ".", tools);
+
 Check("tool list", tools.Select(t => t.Name).Order().SequenceEqual(new[]
 {
     "apply_cs", "apply_co", "apply_pbo", "start_align", "limit_ccd", "get_memory", "list_memory_presets", "fill_memory", "get_log", "get_monitor", "get_status", "get_test_result", "get_tuning", "start_measure", "start_test", "stop_test",
