@@ -2,28 +2,30 @@ using System.ComponentModel;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace RyzenPboStudio.Mcp;
 
+// Missing constructor arguments otherwise become defaults such as core 0 or CO 0.
 public sealed record CoreCo(
-    [property: Description("Physical core number as shown in the program, from 0")] int Core,
-    [property: Description("New CO value; more negative means lower voltage")] int Co);
+    [property: JsonRequired, Description("Physical core number as shown in the program, from 0")] int Core,
+    [property: JsonRequired, Description("New CO value; more negative means lower voltage")] int Co);
 
 public sealed record CsCell(
-    [property: Description("Frequency band: min, low, med, high or max")] string Band,
-    [property: Description("Temperature column: low, med or high")] string Temp,
-    [property: Description("New Curve Shaper value")] int Value);
+    [property: JsonRequired, Description("Frequency band: min, low, med, high or max")] string Band,
+    [property: JsonRequired, Description("Temperature column: low, med or high")] string Temp,
+    [property: JsonRequired, Description("New Curve Shaper value")] int Value);
 
 public sealed record TestStep(
-    [property: Description("Test name, one of the single tests")] string Test,
+    [property: JsonRequired, Description("Test name, one of the single tests")] string Test,
     [property: Description("Rounds, 1 to 1000")] int? Rounds = null,
     [property: Description("Seconds per round, 1 to 3600")] int? Seconds = null);
 
 public sealed record MemValue(
-    [property: Description("Setting name exactly as in get_memory, e.g. \"Set Tcl\"")] string Function,
-    [property: Description("Value as get_memory shows it, e.g. \"30\", \"1.35\" (volts) or \"6000\" (MT/s)")] string Value);
+    [property: JsonRequired, Description("Setting name exactly as in get_memory, e.g. \"Set Tcl\"")] string Function,
+    [property: JsonRequired, Description("Value as get_memory shows it, e.g. \"30\", \"1.35\" (volts) or \"6000\" (MT/s)")] string Value);
 
 /// <summary>One tool per method of the program's control interface. All checks and limits are in the program.</summary>
 [McpServerToolType]

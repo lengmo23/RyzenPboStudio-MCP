@@ -18,6 +18,7 @@ public sealed class StudioClient(string pipeName) : IDisposable
     public const int Protocol = 1;
     public const string DefaultPipeName = "RyzenPboStudio.Control";
     private const int ConnectTimeoutMs = 2000;
+    private const int MaxRequestBytes = 64 * 1024;   // Includes the terminating newline.
     private static readonly TimeSpan ReplyTimeout = TimeSpan.FromSeconds(120);   // A CO write under load takes many seconds.
 
     public static readonly string ClientVersion = typeof(StudioClient).Assembly.GetName().Version!.ToString(3);
@@ -40,8 +41,7 @@ public sealed class StudioClient(string pipeName) : IDisposable
                 try
                 {
                     if (readOnly) return await RequestAsync(method, args, ct);
-                    try { await RequestAsync("get_log", StudioJson.Args(("limit", 1)), ct); }
-                    catch (StudioException) { }   // Any reply shows that the connection works.
+                    await RequestAsync("get_log", StudioJson.Args(("limit", 1)), ct);
                 }
                 catch (IOException) { Close(); }
             }
@@ -51,7 +51,7 @@ public sealed class StudioClient(string pipeName) : IDisposable
             {
                 throw new StudioException("connection_lost", readOnly
                     ? "The program closed the connection."
-                    : "The program closed the connection before replying, so it is unknown whether the request took effect. Check get_status and get_tuning.");
+                    : $"The connection closed before {method} replied. Check get_status and the affected settings or task before retrying.");
             }
         }
         finally
@@ -93,14 +93,17 @@ public sealed class StudioClient(string pipeName) : IDisposable
     private async Task<string> RequestAsync(string method, JsonObject? args, CancellationToken ct)
     {
         int id = ++_lastId;
-        string? line;
+        var message = new JsonObject { ["id"] = id, ["method"] = method };
+        if (args != null) message["params"] = args.DeepClone();   // A request may be repeated, and a node has only one parent.
+        byte[] request = StudioJson.Write(w => message.WriteTo(w));
+        if (request.Length >= MaxRequestBytes)
+            throw new StudioException("invalid_params", "The complete request exceeds the 64 KiB pipe limit.");
+
+        string line;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(ReplyTimeout);
         try
         {
-            var message = new JsonObject { ["id"] = id, ["method"] = method };
-            if (args != null) message["params"] = args.DeepClone();   // A request may be repeated, and a node has only one parent.
-            byte[] request = StudioJson.Write(w => message.WriteTo(w));
             await _pipe!.WriteAsync(request.Append((byte)'\n').ToArray(), timeout.Token);
             line = await _reader!.ReadLineAsync(timeout.Token) ?? throw new IOException("The program closed the connection.");
         }
@@ -115,11 +118,21 @@ public sealed class StudioClient(string pipeName) : IDisposable
             throw;
         }
 
-        using var doc = JsonDocument.Parse(line);
-        var reply = doc.RootElement;
-        if (reply.GetProperty("ok").GetBoolean()) return reply.GetProperty("result").GetRawText();
-        var error = reply.GetProperty("error");
-        throw new StudioException(error.GetProperty("code").GetString()!, error.GetProperty("message").GetString()!);
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            var reply = doc.RootElement;
+            if (!reply.GetProperty("id").TryGetInt32(out int replyId) || replyId != id) throw new JsonException();
+            if (reply.GetProperty("ok").GetBoolean()) return reply.GetProperty("result").GetRawText();
+            var error = reply.GetProperty("error");
+            throw new StudioException(error.GetProperty("code").GetString() ?? throw new JsonException(),
+                error.GetProperty("message").GetString() ?? throw new JsonException());
+        }
+        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            Close();
+            throw new StudioException("invalid_reply", $"Invalid or mismatched reply to {method}. Check get_status and the affected settings or task before retrying.");
+        }
     }
 
     private void Close()
