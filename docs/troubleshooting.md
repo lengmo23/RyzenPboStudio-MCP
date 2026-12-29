@@ -2,9 +2,9 @@
 
 **English** | [简体中文](zh-CN/troubleshooting.md)
 
-## `not_connected`
+## `not_connected` or `not_allowed`
 
-The MCP server cannot reach AMD Ryzen PBO Studio. Check that:
+The app may be unavailable or MCP control may be off. Only you can enable it. Check the following.
 
 1. The program is open and has finished starting.
 2. **Settings → MCP control** is on.
@@ -14,9 +14,13 @@ The MCP server cannot reach AMD Ryzen PBO Studio. Check that:
 
 The program and the MCP server do not match. The message says which one to update. To update this project, see [Updating](installation.md#updating).
 
-## `connection_lost` or `timeout`
+## `busy` or `interrupted_test`
 
-The program closed the connection or did not reply in time, so a write may or may not have taken effect. Ask the agent to check `get_status` and `get_tuning` before it tries again.
+Check `get_status` for `blocked_by` and `running`. Wait for an active task or respond to the app dialog. If `interrupted_test` is present, decide how to [handle the interrupted test](usage.md#continue-after-a-crash-or-restart) before asking the agent to test or write again.
+
+## `connection_lost`, `timeout` or `invalid_reply`
+
+The agent did not get a usable reply. A write may have taken effect and a test can keep running. Call `get_status` first. Before retrying, check CPU settings with `get_tuning`, memory targets with `get_memory`, or the task ID with `get_test_result`. If the ID is unavailable, check `running`, `last_id` and `get_log`.
 
 ## The agent does not list the tools
 
@@ -25,11 +29,21 @@ The program closed the connection or did not reply in time, so a write may or ma
 
 ## Readings are old, or a test has no statistics
 
-The program stops collecting data while its window is hidden in the tray. Open the window and keep it open during tests.
+If `get_monitor` shows `stale: true`, bring the window back from the tray and wait for a new sample. On 4.1.0, keep it visible during tests. From 4.1.1, sampling continues in the tray during tests and measurements.
+
+Stress test statistics skip the first 20 seconds of load and use only qualifying samples. `seconds` spans the first and last such samples. A short run may have no statistics.
+
+## After sleep or hibernation
+
+From 4.1.1, manual sleep or hibernation stops a running test or measurement. A `stopped` result is incomplete. After waking, use `get_status` and `get_tuning` to check the actual settings against the plan before restarting the test.
 
 ## PPT / TDC / EDC stay at the old value
 
-The BIOS has locked the power limits. Set PBO to **Enabled** or **Advanced** in the BIOS, then try again. If the BIOS has no PBO option, the motherboard does not support it.
+Check `verified`, `failed` and `pbo` in the response, then read `get_tuning` and `get_log`. If the BIOS locks the limits, check whether PBO is set to **Enabled** or **Advanced**.
+
+## Memory targets did not change
+
+If `fill_memory` failed, the page can still show earlier targets. Do not write those values. Review the error, then check `get_memory` and compare the targets with your plan. After a successful fill, review `changes`, `adjusted`, `not_filled` and `needs_cpu_vddio` with the agent before writing.
 
 ## The PC does not boot after a memory change
 

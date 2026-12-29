@@ -13,7 +13,7 @@ RyzenPboStudio-MCP 让 AI Agent 帮你超频 AMD Ryzen 处理器和 DDR5 内存�
 ## 主要功能
 
 - **CPU 调参**：设置 PBO 限制、Curve Optimizer（CO）和 Curve Shaper，并对齐核心电压。
-- **稳定性测试**：运行 y-cruncher 测试，读取结果，调高出错核心的 CO。
+- **稳定性测试**：按任务 ID 跟踪 y-cruncher 测试，查看结果和哪些核心回退了 CO。
 - **内存调参**：读取 DDR5 内存条、EXPO / XMP 档位和预设，填写目标值供你核对。
 - **死机恢复**：死机或重启后，根据 AI 保存的记录继续。
 - **由你控制的限制**：每次写入都由 AMD Ryzen PBO Studio 检查。内存设置只能由你写入 BIOS。
@@ -31,7 +31,7 @@ RyzenPboStudio-MCP 让 AI Agent 帮你超频 AMD Ryzen 处理器和 DDR5 内存�
 
 - Windows 10 / 11 x64
 - Ryzen 5000、7000 或 9000 系列处理器。内存调参只支持 DDR5
-- [AMD Ryzen PBO Studio](https://github.com/lengmo23/RyzenPboStudio/releases/latest) **4.1.0 或更高版本**
+- [AMD Ryzen PBO Studio](https://github.com/lengmo23/RyzenPboStudio/releases/latest) **4.1.0 或更高版本**（托盘测试监控和睡眠恢复功能需要 4.1.1 或更高版本）
 - 支持 stdio MCP 的 AI Agent，例如 Claude Code、Codex、Cursor、Gemini CLI 或 VS Code
 
 不支持 PBO 的平台不能进行 CPU 调参，例如非 HX 的笔记本处理器，以及未开放 SMU 接口的 A620 / B840 主板。
@@ -77,7 +77,7 @@ RyzenPboStudio-MCP 让 AI Agent 帮你超频 AMD Ryzen 处理器和 DDR5 内存�
    查看我的 CPU 调校状态。
    ```
 
-这句话只读取数据，适合用来确认连接正常。连接成功后，可以说“帮我超频 CPU”或“帮我超内存”。后续流程见[使用指南](docs/zh-CN/usage.md)。
+确认回复中显示了你的 CPU 型号和当前设置。这句话只读取数据。也可以说“查看我的内存参数”。准备好后，可以说“帮我超频 CPU”或“帮我超内存”。后续流程见[使用指南](docs/zh-CN/usage.md)。
 
 ## Skill
 
@@ -114,8 +114,8 @@ MCP Server 只转发请求，不访问硬件，也不需要管理员权限。以
 | 设置 | AI 可以做什么 |
 | --- | --- |
 | CO 和 Curve Shaper | 每次写入最多将每个值降低 5。电压对齐会自动逐步降低 CO，幅度可能大得多 |
-| PPT / TDC / EDC | 台式机最高可调到 162 W / 120 A / 180 A（单 CCD）或 270 W / 210 A / 255 A（双 CCD） |
-| FMax，或更高的功耗限制 | 不能超过打开 MCP 控制或启动软件时生效的值 |
+| 台式机 PPT / TDC / EDC | 每项上限取初始值和推荐值中较高的一个。单 CCD 推荐 162 W / 120 A / 180 A，双 CCD 推荐 270 W / 210 A / 255 A |
+| FMax、Scalar 和笔记本功耗及电流限制 | 不能超过初始值。软件在启动或打开 MCP 控制时读取初始值，实际上限见 `get_tuning` → `limits.pbo_ceiling` |
 | 内存 | 填写目标值。只有你能点击“写入 BIOS” |
 | MCP 控制和专家模式 | 不能操作，只能由你切换 |
 

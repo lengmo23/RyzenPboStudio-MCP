@@ -48,7 +48,7 @@
 
 **只读**
 
-返回最新的频率、电压、温度、功耗和电流读数。`htf_limited` 为 true 表示高温频率墙（HTFmax）正在降低频率，`htf_cap_mhz` 是当前温度下的上限。`bclk_mhz` 是核心的实际外频（BCLK2），超外频时高于 100.2。`fmax_mhz` 按 100 MHz 外频计。`stale` 为 true 表示软件窗口已隐藏，读数是旧的。
+`data` 包含最新的 CPU 读数。`htf_limited` 为 true 表示高温频率墙（HTFmax）正在降低频率，`htf_cap_mhz` 是当前温度下的上限。`bclk_mhz` 是核心的实际外频（BCLK2），超外频时高于 100.2。`fmax_mhz` 按 100 MHz 外频计。`stale` 为 true 时读数已过期，请打开软件窗口，等待刷新。
 
 **参数：** 无
 
@@ -75,11 +75,11 @@
 
 **只读**
 
-返回压力测试、测量或电压对齐的进度或结果。结束前 `outcome` 为 `running`。结果为 `passed` 但带有 `events` 时，表示途中有核心报错，软件已调高它们的 CO，`co` 列出的是最终通过的值。`stats` 汇总每项压力测试满载时的数据：每核平均频率与 `target_mhz` 的对比、平均和最高温度、功耗、电流，以及受 HTFmax 限制的时间占比。测试结束后读取一次即可，不必反复调用 `get_monitor`。
+用启动任务时返回的 `id` 查询进度。压力测试看 `test.outcome`。结果为 `passed` 且 `test.events` 中有 CO 回退记录时，通过测试的是最终的 `test.co`。`test.stats` 按测试汇总满载时的频率、温度、功耗、电流和 HTFmax 限频情况。单核测量、电压对齐和 HTFmax 测试看 `measurement.outcome`，详情见 `measurement.cores` 或 `measurement.htfmax`。睡眠唤醒后，先用 `get_status` 和 `get_tuning` 核对状态和参数。
 
 **参数：**
 
-- `id`（string，可选）：`start_test`、`start_measure` 或 `start_align` 返回的 ID，不填则返回最近一次
+- `id`（string，可选）：`start_test`、`start_measure`、`start_align` 或 `start_htfmax` 返回的 ID。省略时返回最新结果。软件只保留本次启动后最近 10 份结果
 
 ## 测试和测量
 
@@ -124,7 +124,7 @@
 
 **可能影响系统**
 
-用 4 分钟内逐渐升高的负载给 CPU 加热，记录频率上限随温度下降的情况，最长 6 分钟。立即返回 ID，之后 `get_test_result` 会给出 `onset_c`（HTFmax 开始限制时的温度，从未限制则为 null）和各温度下的上限。不修改任何设置，但 CO 不稳定时可能死机。软件窗口必须保持打开。
+用 4 分钟内逐渐升高的负载给 CPU 加热，记录频率上限随温度下降的情况，最长 6 分钟。立即返回 `id`，用 `get_test_result` 查询。`measurement.htfmax` 中有开始限频的温度 `onset_c`（未观察到限频时为 null）和各温度下的频率上限。不修改任何设置，但 CO 不稳定时可能死机。主软件 4.1.0 需保持窗口可见，4.1.1 起收到托盘后仍会采样。
 
 **参数：** 无
 
@@ -136,11 +136,13 @@
 
 ## CPU 调参
 
+以下四个工具返回 `written: false` 时，表示设置已生效，无需重复写入。`verified` 为 false 时，先用 `get_tuning` 和 `get_log` 核对，再决定下一步。
+
 ### `apply_co`
 
 **可能影响系统**
 
-写入所列核心的 CO，其他核心不变。每个核心每次最多降低 5。重启后失效，除非已保存为开机应用。
+写入所列核心的 CO，其他核心不变。每个核心每次最多降低 5。每项都必须填 `core` 和 `co`，即使值为 0 也不能省略。睡眠唤醒或重启后，用 `get_tuning` 重新核对。
 
 **参数：**
 
@@ -152,7 +154,7 @@
 
 **可能影响系统**
 
-写入 PBO 限制，不填的项目不变。最高可调到 `get_tuning` 中的 `pbo_ceiling`。请核对返回的 `pbo`，被 BIOS 锁定的限制会保持旧值。
+只写入指定的 PBO 限制，上限见 `get_tuning` 的 `limits.pbo_ceiling`。请核对返回的 `verified`、`failed` 和 `pbo`，被 BIOS 锁定的限制可能保持旧值。
 
 **参数：**
 
@@ -166,7 +168,7 @@
 
 **可能影响系统**
 
-写入 Curve Shaper 的所列格子，其他格子不变，仅支持 Ryzen 9000。每格每次最多降低 5。
+写入 Ryzen 9000 的指定 Curve Shaper 格子，其他格子不变。每格每次最多降低 5。每项都必须填 `band`、`temp` 和 `value`，即使值为 0 也不能省略。
 
 **参数：**
 
@@ -207,7 +209,7 @@
 
 ### `fill_memory`
 
-在软件的“内存超频”页填写目标值，不写入 BIOS：由用户核对后点击“写入 BIOS”。每次调用都从 BIOS 当前设置重新开始，替换之前的目标值。任何一项超出 BIOS 范围时，整次填写都会被拒绝。台式机使用 `profile` 时，还会把 CPU VDDIO 填为 1.40 V。`needs_cpu_vddio` 为 true 表示台式机会以默认的 1.10 V CPU VDDIO 启动，很可能开不了机：在用户写入前，用 `values` 加上 Set APU VDDIO 重新填写，默认 1.40 V，最高 1.50 V。
+在“内存超频”页填写目标值，只有用户能点击“写入 BIOS”。每次都从 BIOS 当前设置开始填写。请核对改动项 `changes`、取整项 `adjusted` 和跳过的项目 `not_filled`。填写被拒绝时，页面保留之前的目标值。台式机使用 `profile` 时，还会把 CPU VDDIO 填为 1.40 V。`needs_cpu_vddio` 为 true 表示台式机会以默认的 1.10 V CPU VDDIO 启动，很可能开不了机：在用户写入前，用 `values` 加上 Set APU VDDIO 重新填写，默认 1.40 V，最高 1.50 V。
 
 **参数：**
 
@@ -247,7 +249,7 @@
 
 **可能影响系统**
 
-设置每次登录 Windows 后软件自动写入的内容，不填的开关不变。返回将要写入的值，请与测试通过的值核对。打开任何一项前都要先询问用户。
+设置登录 Windows 后自动应用的内容，未指定的开关保持不变。将返回的 `saved` 与测试通过的参数核对。更改任一开关前都要先询问用户。主软件 4.1.1 起，软件运行且 `apply_pbo` 打开时，空闲状态下睡眠后唤醒，软件也可重新应用被重置的 CO、Curve Shaper 和 PBO。
 
 **参数：**
 
@@ -262,7 +264,7 @@
 
 - `co_backoff_step`（integer，可选）：`auto_adjust` 测试报错和死机恢复时 CO 调高的步进，1 到 5
 - `confirm_exit`（boolean，可选）：退出前确认
-- `close_to_tray`（boolean，可选）：关闭窗口时收到托盘。窗口隐藏时不采集监控数据
+- `close_to_tray`（boolean，可选）：关闭窗口时收到托盘。窗口隐藏时暂停采样，主软件 4.1.1 起运行测试或测量时除外
 - `hide_at_startup`（boolean，可选）：登录 Windows 自动启动时留在托盘
 - `check_updates`（boolean，可选）：启动时检查更新
 

@@ -18,7 +18,7 @@
    - "Overclock my memory."
 4. Answer the agent's questions. It picks the tools itself, so you do not need to know their names.
 
-Keep the program window open during tests. Do not hide it in the tray, and do not run other demanding programs.
+Keep the app running and avoid other demanding programs during tests. On 4.1.0 keep the window visible. From 4.1.1, tests and measurements continue collecting data in the tray. Manual sleep or hibernation stops the task.
 
 ## CPU overclocking
 
@@ -52,7 +52,7 @@ Keep the program window open during tests. Do not hide it in the tray, and do no
 
 **Do I need to reset the BIOS first?**
 
-No. Writing a setting in the program has the same effect as setting it in the BIOS.
+No. You can start by checking the current settings. The app applies CPU settings immediately. For memory, the agent only fills in targets for you to review.
 
 **Do the settings survive a restart?**
 
@@ -60,7 +60,11 @@ CO, Curve Shaper and PBO take effect immediately and are lost after a restart. A
 
 **Does the program have to stay open?**
 
-Not after CO, Curve Shaper and PBO are applied. They stay active until the next restart. Keep the program open while the agent aligns voltages or runs tests.
+You can close it after applying CPU settings. Keep it running during alignment, measurements and tests.
+
+**What happens after sleep or hibernation?**
+
+From 4.1.1, if sleep interrupted a task, check the active settings before restarting the task. If the app was idle and running with **Apply PBO at startup** enabled, it can restore saved CO, Curve Shaper and PBO values that were reset. See [Troubleshooting](troubleshooting.md#after-sleep-or-hibernation).
 
 **Is the PC guaranteed to be stable after passing the tests?**
 

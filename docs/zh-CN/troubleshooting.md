@@ -2,9 +2,9 @@
 
 [English](../troubleshooting.md) | **简体中文**
 
-## `not_connected`
+## `not_connected` 或 `not_allowed`
 
-MCP Server 连不上 AMD Ryzen PBO Studio。请依次检查：
+软件可能尚未就绪，或“MCP 控制”已关闭。只有你能打开这个开关。请依次检查以下几项。
 
 1. 软件已打开并完成启动。
 2. “设置 → MCP 控制”已打开。
@@ -14,9 +14,13 @@ MCP Server 连不上 AMD Ryzen PBO Studio。请依次检查：
 
 软件与 MCP Server 的版本不匹配，提示中会说明该更新哪一个。更新本项目见[更新](installation.md#更新)。
 
-## `connection_lost` 或 `timeout`
+## `busy` 或 `interrupted_test`
 
-软件断开了连接，或没有及时回复，写入可能已生效，也可能没有。让 AI 先查看 `get_status` 和 `get_tuning`，再决定是否重试。
+查看 `get_status` 中的 `blocked_by` 和 `running`。等待当前任务结束，或处理软件弹窗。如果有 `interrupted_test`，先决定如何[处理中断的测试](usage.md#死机或重启后继续)，再让 AI 测试或写入。
+
+## `connection_lost`、`timeout` 或 `invalid_reply`
+
+AI 未收到有效回复。写入可能已经生效，测试也可能仍在运行。先调用 `get_status`。重试前，CPU 设置用 `get_tuning` 核对，内存目标值用 `get_memory` 核对，测试或测量用原任务 ID 调用 `get_test_result`。没有 ID 时，先查 `running`、`last_id` 和 `get_log`。
 
 ## Agent 中看不到工具
 
@@ -25,11 +29,21 @@ MCP Server 连不上 AMD Ryzen PBO Studio。请依次检查：
 
 ## 读数是旧的，或测试没有统计数据
 
-软件窗口收到托盘后会停止采集数据。请打开窗口，测试期间保持打开。
+如果 `get_monitor` 返回 `stale: true`，请从托盘打开窗口，等待数据刷新。主软件 4.1.0 测试时需保持窗口可见。4.1.1 起，测试和测量期间收到托盘后仍会采样。
+
+压力测试的统计会跳过负载开始后的 20 秒，只计入满载样本。`seconds` 是首末有效样本的时间间隔。测试太短时可能没有统计数据。
+
+## 睡眠或休眠后
+
+主软件 4.1.1 起，手动睡眠或休眠会停止正在运行的测试或测量。`stopped` 表示任务未完成。唤醒后先用 `get_status` 和 `get_tuning` 核对当前参数与原计划是否一致，再重新测试。
 
 ## PPT / TDC / EDC 写入后没有变化
 
-BIOS 锁定了功耗限制。在 BIOS 中把 PBO 设为 **Enabled** 或 **Advanced** 后重试。BIOS 中没有 PBO 选项时，说明主板不支持。
+检查返回的 `verified`、`failed` 和 `pbo`，再查看 `get_tuning` 和 `get_log`。如果 BIOS 锁定了功耗限制，请检查 BIOS 中的 PBO 是否设为 **Enabled** 或 **Advanced**。
+
+## 内存目标值没有变化
+
+`fill_memory` 失败时，页面可能仍显示之前的目标值。此时请勿写入。先查看报错，用 `get_memory` 核对目标值和原计划。填写成功后，和 AI 一起核对 `changes`、`adjusted`、`not_filled` 和 `needs_cpu_vddio`，再决定是否写入。
 
 ## 修改内存后无法开机
 

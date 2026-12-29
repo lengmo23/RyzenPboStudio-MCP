@@ -48,7 +48,7 @@ CPU and cores, the running test or measurement, an interrupted test, a test cut 
 
 **Read-only**
 
-Latest frequency, voltage, temperature, power and current readings. htf_limited = true means the high-temperature Fmax wall (HTFmax) lowers the clock right now; htf_cap_mhz is its cap at the current temperature. bclk_mhz is the real core BCLK (BCLK2), above 100.2 with a raised base clock; fmax_mhz is relative to 100 MHz. stale = true means the program window is hidden and the readings are old.
+Latest CPU readings are under `data`. `htf_limited` indicates HTFmax throttling and `htf_cap_mhz` is the current cap. `bclk_mhz` is the real core clock reference (BCLK2), above 100.2 with a raised base clock. `fmax_mhz` is relative to 100 MHz. When `stale` is true, show the app window and wait for a fresh sample.
 
 **Parameters:** None
 
@@ -75,11 +75,11 @@ Run log lines. Without after: the latest ones. Pass next_after from the previous
 
 **Read-only**
 
-Progress or result of a stress test, measurement or voltage alignment. outcome is running until it ends. passed with events means cores failed on the way and the program raised their CO; the co list is what passed. stats summarizes each stress test under full load: average clock per core against target_mhz, average and highest temperature, power, currents and the share of time limited by HTFmax. Read it once after the test instead of polling get_monitor.
+Use the returned `id` to follow a task. For a stress test, read `test.outcome`. A `passed` result with CO changes in `test.events` applies to the final `test.co`. Each entry in `test.stats` summarizes clock speed, temperature, power, current and HTFmax under load. For measurement, alignment or HTFmax, read `measurement.outcome` and `measurement.cores` or `measurement.htfmax`. After sleep, check `get_status` and `get_tuning` before continuing.
 
 **Parameters:**
 
-- `id` (string, optional): ID from start_test, start_measure or start_align; omit for the latest
+- `id` (string, optional): ID from `start_test`, `start_measure`, `start_align` or `start_htfmax`. Omit for the latest of up to 10 results since the app started
 
 ## Tests and measurements
 
@@ -124,7 +124,7 @@ Runs Voltage Alignment and returns an id and the longest run time at once; follo
 
 **Can affect the system**
 
-Heats the CPU with a load that rises over 4 minutes and records how the frequency limit falls with temperature, up to 6 minutes. Returns an id at once; get_test_result then gives onset_c (temperature where HTFmax starts to limit, null when it never did) and the limit at each temperature. Changes no settings, but can crash the PC when CO is unstable. The program window must stay open.
+Heats the CPU with a load that rises over 4 minutes and records how the frequency limit falls with temperature, up to 6 minutes. Returns an `id` for `get_test_result`. `measurement.htfmax` contains `onset_c` (null if no limiting was observed) and the limit at each temperature. Changes no settings, but can crash the PC when CO is unstable. Keep the window visible on 4.1.0. From 4.1.1 sampling continues in the tray.
 
 **Parameters:** None
 
@@ -136,11 +136,13 @@ Stops the running test, measurement, HTFmax test or voltage alignment, also one 
 
 ## CPU tuning
 
+For all four tools, `written: false` means the setting was already in effect. If `verified` is false, check `get_tuning` and `get_log` before making another change.
+
 ### `apply_co`
 
 **Can affect the system**
 
-Writes CO for the listed cores and leaves the others unchanged. Each core can go at most 5 lower per call. Lasts until the PC restarts unless saved for startup.
+Writes CO for the listed cores and leaves the others unchanged. Each core can go at most 5 lower per call. Supply both `core` and `co` for every entry, including zero values. Recheck `get_tuning` after sleep or a restart.
 
 **Parameters:**
 
@@ -152,7 +154,7 @@ Writes CO for the listed cores and leaves the others unchanged. Each core can go
 
 **Can affect the system**
 
-Writes PBO limits; omitted ones stay unchanged. Raising is allowed up to pbo_ceiling in get_tuning. Check the returned pbo: limits locked by the BIOS stay at the old value.
+Writes only the specified PBO limits, up to `limits.pbo_ceiling` in `get_tuning`. Check `verified`, `failed` and the returned `pbo`. BIOS locks can leave limits unchanged.
 
 **Parameters:**
 
@@ -166,7 +168,7 @@ Writes PBO limits; omitted ones stay unchanged. Raising is allowed up to pbo_cei
 
 **Can affect the system**
 
-Writes Curve Shaper cells and leaves the others unchanged; Ryzen 9000 only. Each cell can go at most 5 lower per call.
+Writes Curve Shaper cells on Ryzen 9000 and leaves other cells unchanged. Each cell can go at most 5 lower per call. Supply `band`, `temp` and `value` for every entry, including a value of zero.
 
 **Parameters:**
 
@@ -207,7 +209,7 @@ Memory presets that come with the program or were saved by the user, with data r
 
 ### `fill_memory`
 
-Fills in targets on the program's MEMORY page and writes nothing: the user checks them there and clicks Write to BIOS. Every call starts over from the BIOS settings and replaces earlier targets. Refused as a whole when a value is outside the BIOS range. On a desktop, profile also fills CPU VDDIO with 1.40 V. needs_cpu_vddio = true means a desktop would boot at the default CPU VDDIO of 1.10 V and most likely fail: fill again with Set APU VDDIO in values, 1.40 V by default and 1.50 V at most, before the user writes.
+Fills targets on the **Memory OC** page. Only the user can click **Write to BIOS**. Each fill starts from BIOS settings. Review `changes`, rounded values in `adjusted` and skipped items in `not_filled`. A rejected fill leaves previous targets in place. On a desktop, profile also fills CPU VDDIO with 1.40 V. needs_cpu_vddio = true means a desktop would boot at the default CPU VDDIO of 1.10 V and most likely fail: fill again with Set APU VDDIO in values, 1.40 V by default and 1.50 V at most, before the user writes.
 
 **Parameters:**
 
@@ -247,7 +249,7 @@ Shows the saved values in the program's editors and returns them. Writes nothing
 
 **Can affect the system**
 
-Switches what the program writes after each Windows sign-in; omitted switches stay unchanged. Returns the values it will write: check them against the tested ones. Ask the user before switching either on.
+Sets what the app applies at Windows sign-in. Omitted switches stay unchanged. Compare the returned `saved` values with the tested settings. Ask the user before changing either switch. From 4.1.1, when the app is running and `apply_pbo` is on, it can also restore reset CO, Curve Shaper and PBO values after idle sleep.
 
 **Parameters:**
 
@@ -262,7 +264,7 @@ Changes program options and saves them at once; omitted ones stay unchanged. Ask
 
 - `co_backoff_step` (integer, optional): How far the program raises CO after an error in auto_adjust tests and crash recovery, 1 to 5
 - `confirm_exit` (boolean, optional): Ask before the program exits
-- `close_to_tray` (boolean, optional): Closing the window keeps the program in the tray. No monitor data is collected while the window is hidden
+- `close_to_tray` (boolean, optional): Close the window to the tray. Sampling pauses when hidden, except during tests and measurements from 4.1.1 onward
 - `hide_at_startup` (boolean, optional): Stay in the tray when started at Windows sign-in
 - `check_updates` (boolean, optional): Check for updates when the program starts
 

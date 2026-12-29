@@ -13,7 +13,7 @@ RyzenPboStudio-MCP lets your AI agent overclock AMD Ryzen processors and DDR5 me
 ## Key features
 
 - **CPU tuning**: Set PBO limits, Curve Optimizer (CO) and Curve Shaper, and align core voltages.
-- **Stability testing**: Run y-cruncher tests, read the results, and raise CO on cores that fail.
+- **Stability testing**: Follow each y-cruncher run by ID, review the results and see which cores needed a higher CO.
 - **Memory tuning**: Read DDR5 modules, EXPO / XMP profiles and presets, and fill in target values for you to review.
 - **Crash recovery**: Pick up again after a freeze or restart, using the notes the agent keeps.
 - **Limits you control**: AMD Ryzen PBO Studio checks every write. Only you can write memory settings to the BIOS.
@@ -31,7 +31,7 @@ Access is off by default. After you turn on **MCP control** in AMD Ryzen PBO Stu
 
 - Windows 10 / 11 x64
 - A Ryzen 5000, 7000 or 9000 series processor. Memory tuning requires DDR5
-- [AMD Ryzen PBO Studio](https://github.com/lengmo23/RyzenPboStudio/releases/latest) **4.1.0 or later**
+- [AMD Ryzen PBO Studio](https://github.com/lengmo23/RyzenPboStudio/releases/latest) **4.1.0 or later** (4.1.1 or later for monitoring tests in the tray and handling sleep)
 - An AI agent that supports stdio MCP servers, such as Claude Code, Codex, Cursor, Gemini CLI or VS Code
 
 CPU tuning is not available on platforms without PBO support, such as non-HX laptop processors and A620 / B840 motherboards that do not expose the SMU interface.
@@ -77,7 +77,7 @@ Follow the [installation guide](docs/installation.md). The standard MCP configur
    Show me the current tuning status of my CPU.
    ```
 
-This only reads data, so it is a safe way to check the connection. When it works, try "Overclock my CPU" or "Overclock my memory". The [usage guide](docs/usage.md) describes what happens next.
+Check that the reply shows your CPU model and the current settings. This prompt only reads data. You can also ask “Show me my memory settings.” When ready, try “Overclock my CPU” or “Overclock my memory”. See the [usage guide](docs/usage.md).
 
 ## Skills
 
@@ -114,8 +114,8 @@ The MCP server only forwards requests. It never touches the hardware and does no
 | Setting | What the agent can do |
 | --- | --- |
 | CO and Curve Shaper | Lower each value by at most 5 per write. Voltage alignment lowers CO step by step on its own, and can go much further |
-| PPT / TDC / EDC | On desktops, raise them to 162 W / 120 A / 180 A (one CCD) or 270 W / 210 A / 255 A (two CCDs) |
-| FMax, or higher power limits | Go no higher than the values in effect when MCP control was turned on or the program started |
+| Desktop PPT / TDC / EDC | For each limit, use the higher of the initial value and the desktop recommendation of 162 W / 120 A / 180 A (one CCD) or 270 W / 210 A / 255 A (two CCDs) |
+| FMax, Scalar and laptop power and current limits | Stay at or below the initial values. The app reads them at startup or when you turn on MCP control. See `get_tuning` → `limits.pbo_ceiling` |
 | Memory | Fill in target values. Only you can click **Write to BIOS** |
 | MCP control and Expert mode | Nothing. Only you can switch them |
 

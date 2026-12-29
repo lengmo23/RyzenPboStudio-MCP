@@ -44,7 +44,7 @@ public sealed class StudioTools(StudioClient studio)
     public Task<CallToolResult> GetStatus(CancellationToken ct) => Run("get_status", null, true, ct);
 
     [McpServerTool(Name = "get_monitor", ReadOnly = true, OpenWorld = false)]
-    [Description("Latest frequency, voltage, temperature, power and current readings. htf_limited = true means the high-temperature Fmax wall (HTFmax) lowers the clock right now; htf_cap_mhz is its cap at the current temperature. bclk_mhz is the real core BCLK (BCLK2), above 100.2 with a raised base clock; fmax_mhz is relative to 100 MHz. stale = true means the program window is hidden and the readings are old.")]
+    [Description("Latest CPU readings are under data. htf_limited indicates HTFmax throttling and htf_cap_mhz is the current cap. bclk_mhz is the real core clock reference (BCLK2), above 100.2 with a raised base clock. fmax_mhz is relative to 100 MHz. When stale is true, show the app window and wait for a fresh sample.")]
     public Task<CallToolResult> GetMonitor(CancellationToken ct) => Run("get_monitor", null, true, ct);
 
     [McpServerTool(Name = "get_tuning", ReadOnly = true, OpenWorld = false)]
@@ -59,9 +59,9 @@ public sealed class StudioTools(StudioClient studio)
         CancellationToken ct = default) => Run("get_log", StudioJson.Args(("after", after), ("limit", limit)), true, ct);
 
     [McpServerTool(Name = "get_test_result", ReadOnly = true, OpenWorld = false)]
-    [Description("Progress or result of a stress test, measurement or voltage alignment. outcome is running until it ends. passed with events means cores failed on the way and the program raised their CO; the co list is what passed. stats summarizes each stress test under full load: average clock per core against target_mhz, average and highest temperature, power, currents and the share of time limited by HTFmax. Read it once after the test instead of polling get_monitor.")]
+    [Description("Use the returned id to follow a task. For stress tests, read test.outcome, test.events, test.co and test.stats. A pass after CO adjustments applies to the final values. For measurement, alignment or HTFmax, read measurement.outcome and measurement.cores or measurement.htfmax. After sleep, check get_status and get_tuning before continuing.")]
     public Task<CallToolResult> GetTestResult(
-        [Description("ID from start_test, start_measure or start_align; omit for the latest")] string? id = null,
+        [Description("ID from start_test, start_measure, start_align or start_htfmax. Omit for the latest of up to 10 results since the app started")] string? id = null,
         CancellationToken ct = default) => Run("get_test_result", StudioJson.Args(("id", id)), true, ct);
 
     [McpServerTool(Name = "start_test", Destructive = true, OpenWorld = false)]
@@ -88,16 +88,16 @@ public sealed class StudioTools(StudioClient studio)
     public Task<CallToolResult> StartMeasure(CancellationToken ct) => Run("start_measure", null, false, ct);
 
     [McpServerTool(Name = "start_htfmax", Destructive = true, OpenWorld = false)]
-    [Description("Heats the CPU with a load that rises over 4 minutes and records how the frequency limit falls with temperature, up to 6 minutes. Returns an id at once; get_test_result then gives onset_c (temperature where HTFmax starts to limit, null when it never did) and the limit at each temperature. Changes no settings, but can crash the PC when CO is unstable. The program window must stay open.")]
+    [Description("Heats the CPU with a load that rises over 4 minutes and records how the frequency limit falls with temperature, up to 6 minutes. Returns an id for get_test_result. measurement.htfmax contains onset_c (null if no limiting was observed) and the limit at each temperature. Changes no settings, but can crash the PC when CO is unstable. Keep the window visible on 4.1.0. From 4.1.1 sampling continues in the tray.")]
     public Task<CallToolResult> StartHtfmax(CancellationToken ct) => Run("start_htfmax", null, false, ct);
 
     [McpServerTool(Name = "apply_co", Destructive = true, OpenWorld = false)]
-    [Description("Writes CO for the listed cores and leaves the others unchanged. Each core can go at most 5 lower per call. Lasts until the PC restarts unless saved for startup.")]
+    [Description("Writes CO for the listed cores and leaves the others unchanged. Each core can go at most 5 lower per call. Check verified and the returned co. Recheck get_tuning after sleep or a restart.")]
     public Task<CallToolResult> ApplyCo([Description("Cores to change")] CoreCo[] cores, CancellationToken ct) =>
         Run("apply_co", StudioJson.Args(("cores", cores)), false, ct);
 
     [McpServerTool(Name = "apply_pbo", Destructive = true, OpenWorld = false)]
-    [Description("Writes PBO limits; omitted ones stay unchanged. Raising is allowed up to pbo_ceiling in get_tuning. Check the returned pbo: limits locked by the BIOS stay at the old value.")]
+    [Description("Writes only the specified PBO limits, up to limits.pbo_ceiling in get_tuning. Check verified, failed and the returned pbo. BIOS locks can leave limits unchanged.")]
     public Task<CallToolResult> ApplyPbo(
         [Description("FMax in MHz, a multiple of 25; not on Ryzen 5000")] int? fmax = null,
         [Description("PPT in W")] int? ppt = null,
@@ -142,7 +142,7 @@ public sealed class StudioTools(StudioClient studio)
         CancellationToken ct = default) => Run("load_profile", StudioJson.Args(("co", co), ("pbo", pbo), ("cs", cs)), false, ct);
 
     [McpServerTool(Name = "set_startup", Destructive = true, OpenWorld = false)]
-    [Description("Switches what the program writes after each Windows sign-in; omitted switches stay unchanged. Returns the values it will write: check them against the tested ones. Ask the user before switching either on.")]
+    [Description("Switches what the program writes after each Windows sign-in; omitted switches stay unchanged. Returns the values it will write: check them against the tested ones. Ask the user before changing either switch. On 4.1.1 and later, startup PBO can also restore reset values after idle sleep.")]
     public Task<CallToolResult> SetStartup(
         [Description("Write the saved CO, Curve Shaper and PBO at startup. Needs a saved CO")] bool? apply_pbo = null,
         [Description("Write the CCD frequency limits now in effect at startup")] bool? limit_ccds = null,
@@ -153,7 +153,7 @@ public sealed class StudioTools(StudioClient studio)
     public Task<CallToolResult> SetOptions(
         [Description("How far the program raises CO after an error in auto_adjust tests and crash recovery, 1 to 5")] int? co_backoff_step = null,
         [Description("Ask before the program exits")] bool? confirm_exit = null,
-        [Description("Closing the window keeps the program in the tray. No monitor data is collected while the window is hidden")] bool? close_to_tray = null,
+        [Description("Close the window to the tray. Sampling pauses when hidden, except during tests and measurements from 4.1.1 onward")] bool? close_to_tray = null,
         [Description("Stay in the tray when started at Windows sign-in")] bool? hide_at_startup = null,
         [Description("Check for updates when the program starts")] bool? check_updates = null,
         CancellationToken ct = default) =>
@@ -174,7 +174,7 @@ public sealed class StudioTools(StudioClient studio)
     public Task<CallToolResult> ListMemoryPresets(CancellationToken ct) => Run("list_memory_presets", null, true, ct);
 
     [McpServerTool(Name = "fill_memory", Destructive = false, OpenWorld = false)]
-    [Description("Fills in targets on the program's MEMORY page and writes nothing: the user checks them there and clicks Write to BIOS. Every call starts over from the BIOS settings and replaces earlier targets. Refused as a whole when a value is outside the BIOS range. On a desktop, profile also fills CPU VDDIO with 1.40 V. needs_cpu_vddio = true means a desktop would boot at the default CPU VDDIO of 1.10 V and most likely fail: fill again with Set APU VDDIO in values, 1.40 V by default and 1.50 V at most, before the user writes.")]
+    [Description("Fills targets on the Memory OC page. Only the user can write them to BIOS. Each fill starts from BIOS settings. Check changes, adjusted and not_filled. A rejected fill leaves previous targets in place. On a desktop, profile also fills CPU VDDIO with 1.40 V. needs_cpu_vddio = true means a desktop would boot at the default CPU VDDIO of 1.10 V and most likely fail: fill again with Set APU VDDIO in values, 1.40 V by default and 1.50 V at most, before the user writes.")]
     public async Task<CallToolResult> FillMemory(
         [Description("EXPO / XMP profile number from get_memory. Give only one of profile, preset and file")] int? profile = null,
         [Description("Preset name from list_memory_presets")] string? preset = null,
