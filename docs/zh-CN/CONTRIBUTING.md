@@ -12,9 +12,26 @@
 | `skills` | Skill，单独安装到 Agent |
 | `tests/RyzenPboStudio.Mcp.Tests` | 自动测试和模拟后端 |
 | `scripts` | 打包脚本 |
+| `.github/workflows/ci.yml` | Windows 构建、文档检查和模拟测试 |
 | `docs` | 文档 |
 
 范围检查和授权由 AMD Ryzen PBO Studio 负责，不放在 MCP Server 中。
+
+## 自动检查
+
+提交 PR、推送到 `main`、推送 `v*` 标签或手动触发时，[GitHub Actions](https://github.com/lengmo23/RyzenPboStudio-MCP/actions/workflows/ci.yml) 会测试源码版、检查文档、生成 Native AOT 安装包，并测试从 ZIP 中解压出的 EXE。它还会核对校验值、包内文件和版本标签。工作流只有读取权限，不会创建或发布 Release。
+
+只检查文档时，安装 .NET 8 SDK 后在仓库根目录运行以下命令。
+
+```powershell
+dotnet run --project .\tests\RyzenPboStudio.Mcp.Tests -- --check-docs
+```
+
+- 两份 README 和工具说明中的工具列表应与服务端的 `tools/list` 一致。工具说明还需匹配参数类型、必填项和工具标记。
+- 中英文文档的文件、标题层级、表格行列、数值以及 PowerShell 和 JSON 示例应对应。本地链接和锚点应有效。
+- 两个 skill 的 **Language and UI names** 章节应完全一致。发布说明中的最低主软件版本应与 README 一致，更新日志链接应指向当前 MCP 版本。
+
+翻译含义和主软件行为变化仍需人工复核。
 
 ## 构建和测试
 
@@ -32,7 +49,7 @@ dotnet run --project .\tests\RyzenPboStudio.Mcp.Tests
 dotnet run --project .\tests\RyzenPboStudio.Mcp.Tests -- --serve
 ```
 
-生成安装包，输出到 `release` 文件夹：
+打包脚本会先检查文档，通过后才会替换 `release` 目录。检查失败时，请按提示修正文件，再次运行以下命令。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\pack-release.ps1
@@ -62,12 +79,12 @@ MCP Server 和 skill 共用 `RyzenPboStudio.Mcp.csproj` 中的 `<Version>`。发
 
 ## 发布
 
-1. 设置新的 `<Version>`，重写 `.github/release-notes.md`，提交并推送。
-2. 按上面的步骤打包，并测试打包后的 EXE。
-3. 创建草稿，在 GitHub 上检查后再公开：
+1. 设置 `<Version>`，更新 `.github/release-notes.md`，并让 **Full Changelog** 链接指向新标签。
+2. 测试源码版，打包并测试包内 EXE，提交并推送已检查的改动。
+3. 等同一提交的 CI 通过后再创建草稿。发布前请核对草稿。
 
    ```powershell
-   $v = '1.0.0'
+   $v = ([xml](Get-Content .\src\RyzenPboStudio.Mcp\RyzenPboStudio.Mcp.csproj -Raw)).Project.PropertyGroup.Version
    gh release create "v$v" --draft --target main --title "Ryzen PBO Studio MCP $v" --notes-file .github\release-notes.md .\release\RyzenPboStudio-MCP_Windows_x86_64.zip ".\release\RyzenPboStudio-MCP_${v}_checksums.txt"
    ```
 

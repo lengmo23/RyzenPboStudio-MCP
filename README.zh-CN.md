@@ -1,6 +1,7 @@
 # RyzenPboStudio-MCP
 
 [![Release](https://img.shields.io/github/v/release/lengmo23/RyzenPboStudio-MCP?label=Release&color=2f80ed)](https://github.com/lengmo23/RyzenPboStudio-MCP/releases/latest)
+[![CI](https://github.com/lengmo23/RyzenPboStudio-MCP/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lengmo23/RyzenPboStudio-MCP/actions/workflows/ci.yml)
 ![Windows 10 / 11 x64](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4)
 [![License](https://img.shields.io/badge/License-GPL--3.0-A42E2B)](LICENSE)
 

@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Build the server and simulator
+        run: dotnet build .\tests\RyzenPboStudio.Mcp.Tests -warnaserror
+
+      - name: Test the source build
+        run: dotnet run --no-build --project .\tests\RyzenPboStudio.Mcp.Tests
+
+      - name: Check documentation and build the Windows x64 package
+        run: powershell -ExecutionPolicy Bypass -File .\scripts\pack-release.ps1
+
+      - name: Verify the release files and test the EXE from the ZIP
+        run: |
+          $version = ([xml](Get-Content .\src\RyzenPboStudio.Mcp\RyzenPboStudio.Mcp.csproj -Raw)).Project.PropertyGroup.Version
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") { throw "Expected tag v$version" }
+          $zip = Get-Item .\release\RyzenPboStudio-MCP_Windows_x86_64.zip
+          $checksum = Get-Content ".\release\RyzenPboStudio-MCP_${version}_checksums.txt" -Raw
+          $hash = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash
+          if ($checksum.Trim() -ne "$hash  $($zip.Name)") { throw 'Wrong ZIP checksum or file name' }
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $env:RUNNER_TEMP
+          $package = Join-Path $env:RUNNER_TEMP 'RyzenPboStudio-MCP'
+          foreach ($file in git ls-files README.md README.zh-CN.md docs skills LICENSE THIRD-PARTY-NOTICES.txt) {
+              if ((Get-FileHash -LiteralPath $file).Hash -ne (Get-FileHash -LiteralPath "$package\$file").Hash) {
+                  throw "Packaged file differs from source: $file"
+              }
+          }
+          dotnet run --no-build --project .\tests\RyzenPboStudio.Mcp.Tests -- "$package\RyzenPboStudio.Mcp.exe"
