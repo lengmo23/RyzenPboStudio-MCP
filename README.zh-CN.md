@@ -8,7 +8,7 @@
 
 RyzenPboStudio-MCP 让 AI Agent 帮你超频 AMD Ryzen 处理器和 DDR5 内存。它是 [AMD Ryzen PBO Studio](https://github.com/lengmo23/RyzenPboStudio) 的 [Model Context Protocol](https://modelcontextprotocol.io)（MCP）Server，并附带引导 AI 完成整个流程的 skill，没有超频经验也能使用。
 
-[安装](docs/zh-CN/installation.md) | [使用指南](docs/zh-CN/usage.md) | [工具说明](docs/zh-CN/tool-reference.md) | [故障排查](docs/zh-CN/troubleshooting.md) | [参与贡献](docs/zh-CN/CONTRIBUTING.md)
+[安装](docs/zh-CN/installation.md) | [更新](docs/zh-CN/installation.md#更新) | [使用指南](docs/zh-CN/usage.md) | [工具说明](docs/zh-CN/tool-reference.md) | [故障排查](docs/zh-CN/troubleshooting.md) | [参与贡献](docs/zh-CN/CONTRIBUTING.md)
 
 ## 主要功能
 
@@ -45,10 +45,10 @@ RyzenPboStudio-MCP 让 AI Agent 帮你超频 AMD Ryzen 处理器和 DDR5 内存�
 ```text
 请帮我安装 RyzenPboStudio-MCP：https://github.com/lengmo23/RyzenPboStudio-MCP
 
-1. 先阅读仓库的 docs/zh-CN/installation.md，按“手动安装”一节操作。
-2. 从仓库的 Releases 下载 RyzenPboStudio-MCP_Windows_x86_64.zip，解压到会长期保留的文件夹，不要放在临时目录。不需要安装 .NET、Git 等其他软件。
+1. 阅读仓库的 docs/zh-CN/installation.md，按“手动安装”操作。如果已经安装，请停下并告诉我如何更新。
+2. 从同一版本的 Release 下载 RyzenPboStudio-MCP_Windows_x86_64.zip 和校验文件。核对 SHA-256，通过后再解压，安装到长期保留的文件夹。不需要另装 .NET 或 Git。
 3. 把 MCP Server 添加到你自己的 MCP 配置，名称为 ryzen-pbo-studio，所有项目都能使用。不要改动其他配置。
-4. 把 skills 中的两个文件夹复制到你的 skill 目录。
+4. 把 skills 中的两个文件夹复制到你的 skill 目录。如果不能自动加载 SKILL.md，请告诉我文件位置。
 5. 完成后告诉我安装位置，并提醒我重新打开你。
 
 这次只安装，不要运行测试，也不要修改任何 CPU 或内存参数。

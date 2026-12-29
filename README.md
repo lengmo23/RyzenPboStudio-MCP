@@ -8,7 +8,7 @@
 
 RyzenPboStudio-MCP lets your AI agent overclock AMD Ryzen processors and DDR5 memory. It is a [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server for [AMD Ryzen PBO Studio](https://github.com/lengmo23/RyzenPboStudio), and it comes with skills that guide the agent through the whole process, so you can start without overclocking experience.
 
-[Installation](docs/installation.md) | [Usage guide](docs/usage.md) | [Tool reference](docs/tool-reference.md) | [Troubleshooting](docs/troubleshooting.md) | [Contributing](docs/CONTRIBUTING.md)
+[Installation](docs/installation.md) | [Update](docs/installation.md#updating) | [Usage guide](docs/usage.md) | [Tool reference](docs/tool-reference.md) | [Troubleshooting](docs/troubleshooting.md) | [Contributing](docs/CONTRIBUTING.md)
 
 ## Key features
 
@@ -45,10 +45,10 @@ Copy this prompt into an agent that can run commands on your PC:
 ```text
 Install RyzenPboStudio-MCP for me: https://github.com/lengmo23/RyzenPboStudio-MCP
 
-1. Read docs/installation.md in the repository and follow "Manual installation".
-2. Download RyzenPboStudio-MCP_Windows_x86_64.zip from the repository's Releases. Extract it to a permanent folder, not a temporary one. Nothing else needs to be installed, neither .NET nor Git.
+1. Read docs/installation.md and follow "Manual installation". If this server is already installed, stop and show me the update instructions.
+2. Download RyzenPboStudio-MCP_Windows_x86_64.zip and its checksum file from the same release. Verify SHA-256 before extracting. Install in a permanent folder. No separate .NET or Git installation is needed.
 3. Add the MCP server to your own MCP configuration as ryzen-pbo-studio, available in all projects. Do not change any other settings.
-4. Copy both folders in skills to your skills directory.
+4. Copy both folders in skills to your skills directory. If you cannot load SKILL.md files automatically, tell me where to find them.
 5. Tell me where it is installed and remind me to restart you.
 
 Only install it. Do not run tests or change any CPU or memory settings.
