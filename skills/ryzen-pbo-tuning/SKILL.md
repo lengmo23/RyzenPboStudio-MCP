@@ -1,6 +1,6 @@
 ---
 name: ryzen-pbo-tuning
-description: Beginner-friendly, AI-supervised overclocking and undervolting of AMD Ryzen CPUs. Operates AMD Ryzen PBO Studio through the ryzen-pbo-studio MCP tools to set PBO limits, run Voltage Alignment, reach the target frequency and test stability. Use when the user wants to overclock or undervolt a Ryzen CPU, tune CO (Curve Optimizer) or PBO, lower CPU temperature, test CPU stability, check the current CPU tuning, or continue tuning after a crash or restart. Also for Chinese requests such as 超频, 超 CPU, 调 CO, 调 PBO, 降电压, 降温, 电压对齐, 测稳定性, 查看 CPU 调校状态, 死机重启后继续调校.
+description: Check Ryzen CPU tuning or guide CPU overclocking, undervolting, Voltage Alignment and stability testing with AMD Ryzen PBO Studio via ryzen-pbo-studio MCP. Use for PBO, Curve Optimizer, CPU temperature or recovery after a crash or restart. Chinese examples include 超频, 超 CPU, 调 CO, 调 PBO, 降电压, 降温, 电压对齐, 测稳定性, 查看 CPU 调校状态, 死机重启后继续调校.
 ---
 
 # Ryzen CPU overclocking for beginners
@@ -12,13 +12,13 @@ Explain these terms the first time you use them:
 - **FMax**: the highest frequency the CPU may boost to.
 - **HTFmax**: when they get hot, some CPUs automatically lower their maximum frequency, like hitting a wall. The cooler the CPU, the higher the frequency.
 
-When the user only wants to see the current state, use read-only tools only. Do not test or write anything along the way.
+For a status check, use only read-only tools. Summarize the readings and stop before creating notes, starting a test or changing settings.
 
 When the user asks **whether to reset the BIOS first**, how the app differs from the BIOS, or whether the app must stay open, answer:
 
-- No reset is needed. Writing in the app has the same effect as setting it in the BIOS.
-- What the app writes is temporary: it works at once and is lost after a restart. Open the app and apply it again, or turn on the startup apply.
-- After CO, CS and PBO are applied, the app can be closed. The values stay until the next restart. The exception is while AI runs an alignment or a test: keep the window open then.
+- You can tune the CPU without resetting the BIOS. The app applies CPU settings at runtime.
+- A restart clears these changes unless the app applies them again at startup. Sleep or hibernation can also reset them.
+- The app can be closed after CO, CS and PBO are applied. Keep it running during tests and measurements. On 4.1.0 or if the version is unknown, keep the window visible. From 4.1.1, sampling continues in the tray while a task runs.
 
 **This workflow is a recommendation, not a fixed rule.** Cooling and silicon quality differ on every PC. The numbers here are starting points, so judge by what you measure:
 
@@ -57,15 +57,15 @@ Reply in the user's language. App names in this skill are in English, in bold. N
 
 ## Step 1: Get to know the CPU
 
-Call `get_status`, `get_tuning` and `get_monitor`.
+Call `get_status` first. Check `app_version`, then read `get_tuning` and `get_monitor` when connected.
 
-- `not_connected`: ask the user to open the app and turn on **Settings → MCP control**. The switch keeps its state after a restart.
-- `interrupted_test` is not empty: go to "After a crash or restart".
-- `blocked_by` is not empty: wait, or ask the user to deal with the dialog in the app.
+- `not_connected` or `not_allowed`: ask the user to open the app and turn on **Settings → MCP control**. The switch keeps its state after a restart.
+- For a tuning session with `interrupted_test` or `handed_over_test`, follow "After a crash or restart" before making changes.
+- If `blocked_by` is set, report the blocker on a status check. For tuning, wait for the task to finish or ask the user to handle the dialog.
 
 When the user only says "overclock my PC", first ask whether they mean the CPU or the memory, and **do what the user picks**. For memory, use ryzen-memory-tuning. If they want both, the user decides the order.
 
-Note the model, generation, number of CCDs, current FMax, PBO, CO and BCLK, and tell the user in one or two sentences. `null` means unreadable. Do not treat it as 0.
+Read the model and CCD count from `cpu`, the active CO and PBO from `get_tuning`, and the current FMax and BCLK from `get_monitor.data`. Summarize them in one or two sentences. If `stale` is true, have the user show the window and wait for fresh data. Treat `null` as unreadable, never as 0.
 
 **First check whether PBO is supported.** It is not if either of these is true:
 
@@ -74,13 +74,15 @@ Note the model, generation, number of CCDs, current FMax, PBO, CO and BCLK, and 
 
 If it is not supported, tell the user plainly: **"Your laptop processor (or motherboard) does not support PBO, so PBO and CO cannot be adjusted."** Then stop CPU overclocking. Do not write, align or test, and do not suggest flashing the BIOS or using other tools to get around it. A desktop user who wants to overclock memory can use ryzen-memory-tuning instead.
 
-**Then check for a raised base clock.** `bclk_mhz` in `get_monitor` is the BCLK2 shown in the app. Above 100.2 means raised-BCLK mode; otherwise it is normal mode. Remember three things in raised-BCLK mode:
+**Then check for a raised base clock.** `data.bclk_mhz` in `get_monitor` is the BCLK2 shown in the app. Above 100.2 means raised-BCLK mode; otherwise it is normal mode. Remember three things in raised-BCLK mode:
 
 - The real maximum frequency is `fmax_mhz × bclk_mhz ÷ 100`, higher than the FMax shown in the app.
 - The further the real frequency is above stock, the more voltage it needs. Too little freezes or crashes the PC at once, so **recommend starting from a positive CO**. This is only a recommendation; the user decides.
 - Every adjustment is smaller. Where this skill gives a "raised BCLK" value, use it.
 
-Create `ryzen-tuning.md` in the current directory and record the original values and the user's choices. After that, **update it before every write, alignment or test**. You need it to continue after a crash.
+For tuning, read any existing `ryzen-tuning.md` in the current directory before updating it. Preserve the original values and the user's choices. **Record the plan before every write, alignment or test** so you can recover after a crash.
+
+For each `start_*` call, record the returned `id` and pass it to `get_test_result`. Read `test.outcome`, `test.events` and `test.stats` for stress tests. For measurements, alignment and HTFmax, read `measurement.outcome` and the relevant `measurement.cores` or `measurement.htfmax` fields. If the ID is missing or expired, check `get_status` and the log before proceeding. Never substitute an unrelated result.
 
 ## Step 2: Agree on PBO
 
@@ -96,7 +98,7 @@ Recommend values by the number of CCDs and **ask the user whether to accept them
 - Once the user accepts, write them yourself with `apply_pbo`, whether higher or lower. Many CPUs have a default power limit such as 88 W, which holds back the multi-core frequency until it is raised.
 - **After this write, PBO stays fixed.** Do not change PPT, TDC or EDC to lower temperature or gain stability. From here on, only adjust CO and FMax.
 - Check the returned `pbo`, then check `ppt_limit_w` in `stats` after the first stress test. If it is still the old value, such as 88 W, the BIOS has locked the power limit: ask the user to turn on PBO in the BIOS (Enabled or Advanced) and start again. Do not keep writing. If the BIOS has no PBO option, the board does not support it: tell the user as in step 1 and stop.
-- If the user wants more than the recommended values: AI cannot write above `pbo_ceiling`. Ask the user to set the value on the **PBO Tuning** page, then turn **MCP control** off and on again.
+- If the user wants more than the recommended values: AI cannot write above `limits.pbo_ceiling` in `get_tuning`. Ask the user to set the value on the **PBO Tuning** page, then turn **MCP control** off and on again.
 
 ## Step 3: Agree on the goals
 
@@ -118,7 +120,7 @@ Recommend values by the number of CCDs and **ask the user whether to accept them
    - Much higher: explain that a negative start is likely to crash and suggest a positive one. If the user still wants 0 or a negative value, warn once and then do it.
    - With a positive start, if the current CO already contains higher positive values, use the highest of them.
 
-Once agreed, ask the user to save their work, close other programs and keep the app window open.
+Once agreed, ask the user to save their work, close other demanding programs and keep the app running. Keep the window visible on 4.1.0 or if the version is unknown.
 
 ## Step 4: One CCD
 
@@ -163,14 +165,14 @@ The app collects temperature, frequency and power, so **do not poll `get_monitor
 - `core_freq` is the average frequency of each core. Compare it with `target_mhz`; within 25 MHz counts as reached.
 - `avg_temp_c` and `max_temp_c` are the average and highest temperature, and `avg_ppt_w` is the average power.
 - `htf_limited_percent` is the share of time limited by HTFmax.
-- If `seconds` is much shorter than the test, the app window was hidden for a while and the data is incomplete. Ask the user to keep the window open and test again.
+- `seconds` spans the first and last qualifying samples after warm-up. A short span alone does not justify a retest. If readings are missing, check the task outcome, app version and log before drawing conclusions.
 
-Check HTFmax first. Only some Ryzen 7000 / 9000 CPUs have it. If `htf_limited_percent` is `null`, treat it as not present:
+Check HTFmax first. Only some Ryzen 7000 / 9000 CPUs have it. A `null` `htf_limited_percent` means no reading was available. Report that uncertainty and use the measured clocks and errors in the table below.
 
 - **Above 0**: the CPU hits the HTFmax wall and cannot reach FMax under full load. Do not keep lowering CO to chase FMax. Go straight to step 6.
 - **Equal to 0**: use the table below to reach the frequency.
 
-If the user wants to know at what temperature HTFmax starts to limit, measure it once with `start_htfmax`. It takes up to 6 minutes, and `onset_c` in the result is that temperature. This step is optional.
+If the user wants to know at what temperature HTFmax starts to limit, measure it once with `start_htfmax`. It takes up to 6 minutes, and `measurement.htfmax.onset_c` in the result is that temperature. This step is optional.
 
 | Situation | Action |
 | --- | --- |
@@ -214,7 +216,7 @@ The sequential test takes long, so run FFTv4 once first to show the user what to
 
 1. `start_test`: `mode: "FFTv4"`, `rounds: 1`, `seconds: 120`, `auto_adjust: false`. Then read `avg_temp_c` in `stats` and call it T. On an error or crash, handle it as in 4.3 and run again.
 2. Tell the user that the temperature in games will be roughly between **T and T + 10 °C**, and that this is an estimate.
-3. If `max_temp_c` stayed within the target in both FFTv4 and BKT, and FMax was not lowered 4 times in a row, go straight to step 7.
+3. If `max_temp_c` stayed within the target in FFTv4 and in BKT (when run), and FMax was not lowered 4 times in a row, go straight to step 7.
 4. Otherwise, explain that the wanted frequency and temperature do not fit together: **a higher frequency means accepting a higher temperature**. Ask whether the user accepts that:
    - Accepts: keep FMax and go to step 7. Do not ask again unless the temperature changes noticeably.
    - Does not accept: keep lowering all cores by 2 each time (raised BCLK: 1), then repeat this step. With one CCD, run BKT first. When CO cannot go lower, lower FMax instead:
@@ -235,7 +237,7 @@ This step works exactly like the app's own automatic test. **It does not chase f
 - Errors occurred and it is still too hot: ask whether the user accepts the temperature. If not, lower FMax as in step 6 and run this step again. FMax cannot be changed on Ryzen 5000, so the only options are better cooling or accepting the temperature.
 - `co_limit`: CO is at its upper limit and errors remain, so CO is probably not the cause. Stop and suggest checking memory, cooling and PBO.
 - `restarted`: the user changed values and chose to test again. Continue with `superseded_by`.
-- `stopped`: not an error. Ask the user whether to continue.
+- `stopped`: follow the checks in "Rules for writing".
 - `write_failed`, `launch_failed`, `error`: read `get_log` and tell the user. Do not keep retrying.
 
 ## Step 8: Measure the temperature again
@@ -249,17 +251,18 @@ The sequential test may have raised CO, which changes the temperature. After it 
 - Exception two is recovery after a crash: you may write back the CO used before the crash in several steps without testing in between, but test before lowering it further.
 - Change only one kind of setting at a time, or an error cannot be traced to its cause.
 - Do not write during a test or alignment, and do not run other heavy tasks.
-- `connection_lost`: first check with `get_status` and `get_tuning` whether the change took effect. Do not simply send it again.
+- Check `verified` on `apply_co`, `apply_pbo`, `apply_cs` and `limit_ccd`, and `failed` on `apply_pbo`. If verification failed, read `get_tuning` and `get_log` before proceeding. A successful tool call alone does not confirm the settings.
+- After `connection_lost`, `timeout` or `invalid_reply`, check `get_status` and `get_tuning`. A task may still be running. Check its ID before retrying anything.
 - `source` of `running` is `user`: the user started that task. Ask before stopping it with `stop_test`.
-- When `close_to_tray` in `set_options` is on, closing the window only hides it. Remind the user not to close the window during a test, or there will be no statistics.
+- On 4.1.1 and later, manual sleep or hibernation stops the active task. For any `stopped` result, check `get_status`, `get_log` and `get_tuning` before asking whether to restart it. After waking, compare live settings with the recorded plan. If the plan is missing, confirm it with the user. An interrupted run cannot count as a pass.
 - `limit_ccd` limits **a whole CCD**. Fill in `cores` only when the user asks to limit particular cores.
-- `get_monitor` returns `stale: true`: ask the user to open the app window, otherwise the readings are old.
+- When idle in the tray, the app pauses sampling. Reopen the window for a fresh `get_monitor` reading.
 
 ## After a crash or restart
 
 Do not continue from memory. After a restart, the CO, PBO, FMax and CCD limits written by AI are all gone, unless they were saved and the startup apply is on. **MCP control** keeps the state it had before the restart.
 
-1. Read `ryzen-tuning.md`. If the app shows **Interrupted test detected**, ask the user to choose **Let AI handle it**. This drops that test and also turns on **MCP control** if it is off. If there is no dialog and you cannot connect, ask the user to turn on **MCP control**. Then call `get_status`. If the user had manually set a higher FMax, or PBO above the recommended values, ask them to set it again and then turn **MCP control** off and on again. `last_co_write` is the last CO written before the crash; treat it as unstable.
+1. Read `ryzen-tuning.md`. If the notes are missing, check current readings and agree on the plan again before restoring any values. If the app shows **Interrupted test detected**, ask the user to choose **Let AI handle it**. This drops that test and also turns on **MCP control** if it is off. If there is no dialog and you cannot connect, ask the user to turn on **MCP control**. Then call `get_status`. If the user had manually set a higher FMax, or PBO above the recommended values, ask them to set it again and then turn **MCP control** off and on again. `last_co_write` is the last CO written before the crash; treat it as unstable.
 2. `handed_over_test` is the test the user handed to you. `mode` is the test mode, and `step` is the item of the sequential test that crashed.
    If `interrupted_test` is not empty, the user has not chosen yet and AI can neither test nor write. Do not try to get around this. Ask the user to close the app normally and open it again, which drops that test.
 3. Restore the values: first PBO and FMax, then the CCD limit, and CO last.
@@ -282,10 +285,10 @@ Do not continue from memory. After a restart, the CO, PBO, FMax and CCD limits w
 Compare frequency, temperature, power, FMax and the CO of each core before and after in a short table. List the cores that had errors and the tests that were run. Then explain:
 
 - Passing the tests does not guarantee absolute stability. If the PC crashes in daily use, raise CO on all cores by 2 to 3.
-- Tuning is finished. The app can be closed, and the values stay until the next restart.
+- The app can now be closed. A restart or sleep can reset the settings.
 - What AI wrote is lost after a restart. Ask whether the user wants to keep it long term. If so, do this in order:
   1. **If a CCD was limited, make that limit permanent first**: `set_startup` with `limit_ccds: true`. CO was tested with the limit on. Without the limit after a restart, CCD1 may crash at full frequency with this CO, so do not go on if this step fails. A limit that returned `limited_by_user` is managed by the user; ask them to confirm that its startup apply is on.
      If the user does not want a permanent limit, remove it with `limit_ccd` and `mhz: 0`, run step 7 again and use the new result.
   2. `save_profile` with `co: true` and `pbo: true` to save the values that passed. Do not save values that have not passed step 7.
-  3. `set_startup` with `apply_pbo: true`, and check that the returned `saved` matches the values that passed. If `curve_shaper` contains values that were not used in this test, first save the current ones with `cs: true` in `save_profile`. If they cannot be saved, turn the switch off and tell the user.
-  4. Tell the user that from now on the app writes these values at every Windows sign-in. BCLK and Scalar are not saved.
+  3. Check the `save_profile` result against the tested settings. If `curve_shaper` contains different values, first save the tested ones with `cs: true` in `save_profile`. If they cannot be saved, stop and tell the user. Ask before turning off any existing startup apply. Once the values match, use `set_startup` with `apply_pbo: true` and verify the returned `saved` values.
+  4. Explain that the app applies saved settings at Windows sign-in. From 4.1.1 it can also restore reset CO, CS and PBO after waking from idle sleep while the app is running. BCLK and Scalar are not saved.

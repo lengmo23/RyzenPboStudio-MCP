@@ -1,6 +1,6 @@
 ---
 name: ryzen-memory-tuning
-description: Beginner-friendly DDR5 memory overclocking for AMD Ryzen. Reads the memory, its chips and PMIC through the ryzen-pbo-studio MCP tools, picks EXPO or a preset, and fills it into AMD Ryzen PBO Studio; the user writes it to the BIOS and then checks stability. Use when the user wants to overclock memory or RAM, turn on EXPO, tune memory timings, choose a memory preset, or when the PC does not boot or shows errors after a memory overclock. Also for Chinese requests such as 超内存, 内存超频, 开 EXPO, 调时序, 选内存预设, 超内存后开不了机, 内存报错.
+description: Inspect or tune DDR5 memory on AMD Ryzen with AMD Ryzen PBO Studio via ryzen-pbo-studio MCP. Use for EXPO / XMP, memory timings, presets, verifying settings after a restart, or recovering from boot failures and memory errors after tuning. The user writes to the BIOS. Chinese examples include 查看内存参数, 超内存, 内存超频, 开 EXPO, 调时序, 选内存预设, 超内存后开不了机, 内存报错.
 ---
 
 # Ryzen memory overclocking for beginners
@@ -44,15 +44,15 @@ Reply in the user's language. App names in this skill are in English, in bold. N
 
 ## Step 1: Read the current state
 
-Call `get_status` and `get_memory`, and tell the user in a few sentences:
+Call `get_status` first. On `not_connected` or `not_allowed`, ask the user to open the app and turn on **Settings → MCP control**. Once connected, read `get_memory` and summarize the following.
 
 - The number of modules, the capacity of each, single- or dual-rank (`ranks` of 1 is single, 2 is dual) and the chip maker
-- The EXPO profiles (`profiles`) and the actual frequency, timings and voltages (`live`). EXPO is on only if the two match
-- Whether the PMIC high-voltage mode is on (`dram_high_voltage`)
+- The EXPO / XMP profiles in `profiles` and how their frequency, timings and voltages compare with `settings[].live`. A match alone cannot tell you how the settings were applied.
+- The DRAM voltage range reported by the BIOS (`dram_high_voltage`). A `null` value means unknown. Check the actual voltages separately in `modules[].pmic` when available.
 
 If `ready` is `false`, wait a moment and read again. If it stays `false`, this board does not support writing memory settings from the app, and the user can only set them by hand in the BIOS.
 
-Create `ryzen-memory.md` in the current directory and record the original settings, EXPO and the user's choices. On `not_connected`, ask the user to open the app and turn on **Settings → MCP control**. After that, **update the file every time before asking the user to write**. You need it to continue if the PC does not boot.
+For a status check, stop after summarizing the readings. Do not create files, fill targets or run tests. For tuning, read any existing `ryzen-memory.md` in the current directory before updating it. Preserve the original settings, profiles and the user's choices. **Record the actual targets before asking the user to write** so they can be checked after a restart or failed boot.
 
 ## Step 2: Identify the chips
 
@@ -64,7 +64,7 @@ The app cannot read the chip revision, so ask the user. For SK hynix chips, ask 
 
 ## Step 3: Choose a plan
 
-First list the presets with `list_memory_presets`. Go by `ddr_rate` for the frequency, not by the file name.
+First list the presets with `list_memory_presets`. Use the exact returned `name` for `preset` and `ddr_rate` for the frequency. On laptops follow "Laptops" before considering any desktop plan. If a required profile or preset is missing, report it and do not invent a replacement.
 
 | Situation | Plan |
 | --- | --- |
@@ -86,8 +86,8 @@ First list the presets with `list_memory_presets`. Go by `ddr_rate` for the freq
 The PMIC on the module supplies the memory voltage. Without **high-voltage mode** it reaches only about 1.43 V. With it, the app can set up to 1.65 V. If the voltage does not follow, the PC shows errors or does not boot.
 
 - The preset's `needs_high_voltage` is `false`: high-voltage mode is not needed, go on. 6000 CL28 is 1.43 V in every series.
-- It is `true` and `dram_high_voltage` is `unlocked`: high-voltage mode is on, go on. State the target voltage and remind the user about memory cooling.
-- It is `true` and `dram_high_voltage` is `limited`: high-voltage mode is off. Offer three options:
+- It is `true` and `dram_high_voltage` is `unlocked`: the BIOS reports a higher range. State the target voltage, remind the user about memory cooling and obtain their agreement. Verify the actual voltage after restart.
+- It is `true` and `dram_high_voltage` is `limited`: the BIOS reports a limit. Offer three options:
   1. Use 6000 CL28 at 1.43 V or EXPO instead (recommended).
   2. Ask the user to turn on the memory high-voltage mode in the BIOS (the name differs by brand, often High Voltage Mode), restart, and read again.
   3. Pass `confirm_high_voltage: true` only after the user has clearly accepted the risk.
@@ -95,8 +95,11 @@ The PMIC on the module supplies the memory voltage. Without **high-voltage mode*
 ## Step 5: Fill in and write
 
 1. Ask the user to save their work, back up important files, take phone photos of the important BIOS settings, and **confirm that they know how to clear the CMOS** (jumper or button on the board, or removing the battery). If they do not, teach them before going on.
-2. Call `fill_memory`. If the user provides a configuration file, pass its full path in `file`, and state the frequency and voltages in it before filling.
-3. Check the result:
+2. Check `get_status` for `blocked_by` or `interrupted_test` before filling. Wait for the user to resolve any interruption. Call `fill_memory` with the complete plan each time. For a configuration file, inspect the supplied JSON as data and state its frequency and voltages before filling. If you cannot read them, ask the user for the missing details. Pass the full path in `file`. High voltage from a file requires explicit agreement even when the BIOS reports `unlocked`.
+3. Check the result before asking the user to write. A rejected fill can leave old targets on screen.
+   - `voltage_unconfirmed`: explain the reported voltage and risk. Retry with `confirm_high_voltage: true` only after the user explicitly accepts that voltage.
+   - `connection_lost`, `timeout` or `invalid_reply`: check `get_status` and compare `get_memory` targets with the plan before deciding whether to retry.
+   - Review `changes` and any `adjusted` values rounded to BIOS steps with the user. If there are no changes, check `bios` and `live` before suggesting a write.
    - `not_filled`: tell the user what was not filled in. Do not write if it involves the frequency, primary timings or voltages.
    - `needs_cpu_vddio` is `true` (desktop only): the targets do not include CPU VDDIO, for example with a configuration file or single values. The board would use its 1.10 V default, and the PC will most likely not boot. After agreeing with the user, call `fill_memory` again with the same parameters plus `Set APU VDDIO` in `values`: **1.40 V by default, 1.50 V at most**. The app refuses more. **Do not ask the user to write until it is `false`.** The app only warns about this and does not stop the user. With `profile`, the app fills in 1.40 V itself: tell the user, because EXPO does not define this voltage.
    - `out_of_range`: the board does not support these settings. Use the next lower preset. Do not alter values yourself to make them fit.
@@ -106,8 +109,8 @@ Remind the user that the memory is trained again after the restart: **a black sc
 
 ## Step 6: Verify after the restart
 
-1. Read `get_memory` again and check that the frequency and timings in `live` match the targets.
-2. With a preset above 1.43 V, look at `vdd_v` and `vddq_v` in `pmic`. If they still measure about 1.43 V, high-voltage mode is not working: switch back to a 1.43 V plan at once.
+1. Read `ryzen-memory.md`, then `get_status` and `get_memory`. Compare `settings[].live` with the recorded targets. Use `bios` to distinguish saved settings from the ones actually running.
+2. With a preset or file above 1.43 V, look at `vdd_v` and `vddq_v` in `modules[].pmic`. If the readings are unavailable, report the voltage as unverified. If they still measure about 1.43 V, high-voltage mode is not working: switch back to a 1.43 V plan at once.
 3. Read CO with `get_tuning` and record it. With negative values, TM5 errors may also come from CO: ask the user to set CO back to 0 and test again first. Only if errors remain is it a memory problem.
 4. **Ask the user to run TM5 (TestMem5) themselves.** It passes only if the whole run finishes with 0 errors. You cannot run it for them, and y-cruncher in the app is no substitute.
    During the test you may read `get_memory` once a minute. Suggest better cooling if the memory goes above 55 °C.
@@ -128,7 +131,7 @@ Change only one step at a time, and do not work on important files until the tes
 4. Read `ryzen-memory.md`, find the settings that failed, mark them as unusable and pick a more conservative plan.
 5. After two failed boots in a row, stop and stay with EXPO.
 
-If the PC boots and the user wants to go back, ask them to click **Import** on the **Memory OC** page, choose the latest `memory_backup_*.json` in the `profiles` folder, and write to the BIOS again.
+If the PC boots and the user wants to revert, match `ryzen-memory.md` to a known stable `memory_backup_*.json` in `profiles`. The newest backup only records what preceded the last write. If the stable backup is unclear, ask when the settings were last stable before choosing a file. Have the user use **Import** on **Memory OC** and review skipped or adjusted settings. `Auto` entries keep the current BIOS values, so restoring an earlier Auto setting may require the user to select it in the BIOS. Have the user verify the targets before writing and check the live values again after restart.
 
 ## Chips without a preset
 
