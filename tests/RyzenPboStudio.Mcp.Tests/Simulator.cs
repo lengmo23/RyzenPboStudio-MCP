@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
@@ -5,37 +6,41 @@ using System.Text.Json.Nodes;
 
 /// <summary>Stand-in for AMD Ryzen PBO Studio: an 8-core Ryzen 9000 with invented values and no hardware access. It speaks
 /// protocol 1 and applies the program's main limits, so tools and skill can be tried without risk.</summary>
-internal sealed class Simulator(string pipeName) : IDisposable
+internal sealed class Simulator(string pipeName) : IAsyncDisposable
 {
     private const int Cores = 8, MaxDecrease = 5;
     private static readonly string[] Bands = ["min", "low", "med", "high", "max"], Temps = ["low", "med", "high"];
 
     private readonly CancellationTokenSource _stop = new();
+    private Task _listener = Task.CompletedTask;
     private readonly int[] _co = new int[Cores];
     private readonly int[] _unstableBelow = [-28, -22, -30, -18, -25, -30, -20, -27];   // A core fails its test below this CO.
     private readonly Dictionary<string, int> _pbo = new() { ["fmax"] = 5750, ["ppt"] = 88, ["edc"] = 150, ["tdc"] = 75, ["scalar"] = 1 };
     private readonly Dictionary<string, int> _ceiling = new() { ["fmax"] = 5750, ["ppt"] = 162, ["edc"] = 180, ["tdc"] = 120, ["scalar"] = 1 };
     private readonly int[] _cs = new int[15];
     private readonly List<string> _log = ["Simulator started"];
+    private readonly List<(string Id, string Kind, JsonObject Data)> _reports = [];
     private JsonObject? _test;
-    private JsonObject? _align;   // Latest run when it was an alignment.
-    private readonly Dictionary<string, string> _memory = new() { ["Set Mem Clock"] = "DDR5-4800", ["Set Tcl"] = "40", ["Set VDDIO"] = "1.100", ["Set APU VDDIO"] = "1.100" };
+    private int[] _testCores = [];
+    private readonly Dictionary<string, string> _memory = new() { ["Set Mem Clock"] = "DDR5-4800", ["Set Tcl"] = "40", ["Set VDDIO"] = "1.100", ["Set DIMM VDDQ"] = "1.100", ["Set APU VDDIO"] = "1.100" };
     private readonly Dictionary<string, string> _memoryTargets = [];
     private int _limit;           // CCD0 limit in MHz, 0 for none.
-    private DateTime _testEnds;
-    private int _tests;
+    private readonly Stopwatch _testTime = new();
+    private int _reportId;
     private int[]? _savedCo;
     private JsonObject? _savedPbo;
+    private JsonArray? _savedCs;
     private bool _startPbo, _startLimit;
 
     public bool Enabled { get; set; } = true;
     public int Protocol { get; set; } = 1;
-    public double TestSeconds { get; set; } = 5;
+    public int? TestSeconds { get; set; }   // null keeps a test running until the harness sets this to 0 or stops it.
     public string? DropBeforeReply { get; set; }   // Method whose request is carried out but never answered.
+    public string? WrongReplyId { get; set; }
     public List<string> Received { get; } = [];
     public int[] Co => _co;
 
-    public void Start() => _ = Task.Run(async () =>
+    public void Start() => _listener = Task.Run(async () =>
     {
         try
         {
@@ -50,7 +55,12 @@ internal sealed class Simulator(string pipeName) : IDisposable
         catch (OperationCanceledException) { }
     });
 
-    public void Dispose() => _stop.Cancel();
+    public async ValueTask DisposeAsync()
+    {
+        _stop.Cancel();
+        await _listener;   // Release the pipe before a new simulator binds the same name.
+        _stop.Dispose();
+    }
 
     private sealed class Refusal(string code, string message) : Exception(message)
     {
@@ -69,6 +79,11 @@ internal sealed class Simulator(string pipeName) : IDisposable
             try { reply = new() { ["ok"] = true, ["result"] = Run(method, request["params"]?.AsObject() ?? new JsonObject()) }; }
             catch (Refusal e) { reply = new() { ["ok"] = false, ["error"] = new JsonObject { ["code"] = e.Code, ["message"] = e.Message } }; }
             reply["id"] = request["id"]!.DeepClone();
+            if (method == WrongReplyId)
+            {
+                WrongReplyId = null;
+                reply["id"] = -1;
+            }
             if (method == DropBeforeReply)
             {
                 DropBeforeReply = null;
@@ -85,8 +100,14 @@ internal sealed class Simulator(string pipeName) : IDisposable
     private JsonNode Run(string method, JsonObject p)
     {
         if (method != "hello" && !Enabled) throw new Refusal("not_allowed", "MCP control is off in the program. Only the user can turn it on, in Settings.");
-        bool write = method is "apply_co" or "apply_pbo" or "apply_cs" or "start_align" or "start_htfmax" or "limit_ccd" or "save_profile" or "load_profile" or "set_startup" or "set_options" or "fill_memory";
-        if (write && Running) throw new Refusal("busy", "Not started: a stress test is running.");
+        // Settle the previous run before another request can change the values it tested.
+        if (_test != null && TestSeconds is int seconds && _testTime.Elapsed.TotalSeconds >= seconds)
+        {
+            FinishTest(_test);
+            _test = null;
+        }
+        bool write = method is "apply_co" or "apply_pbo" or "apply_cs" or "start_test" or "start_measure" or "start_align" or "start_htfmax" or "limit_ccd" or "save_profile" or "load_profile" or "set_startup" or "set_options" or "fill_memory";
+        if (write && _test != null) throw new Refusal("busy", "Not started: a stress test is running.");
         return method switch
         {
             "hello" => (int)p["protocol"]! == Protocol
@@ -95,21 +116,20 @@ internal sealed class Simulator(string pipeName) : IDisposable
             "get_status" => new JsonObject
             {
                 ["app_version"] = "V0.0.0-sim", ["lang"] = "zh-Hans", ["lang_file"] = @"C:\sim 中文\lang\zh-Hans.ini", ["labels"] = new JsonObject { ["Write to BIOS"] = "写入 BIOS" },
-                ["blocked_by"] = Running ? "a stress test is running" : null,
+                ["blocked_by"] = _test != null ? "a stress test is running" : null,
                 ["cpu"] = new JsonObject { ["name"] = "Simulated Ryzen 7 9700X", ["laptop"] = false, ["stock_fmax_mhz"] = 5550, ["ccds"] = 1, ["cores"] = List(Cores, i => new JsonObject { ["core"] = i, ["ccd"] = 0, ["enabled"] = true }) },
-                ["running"] = Running ? new JsonObject { ["id"] = _test!["id"]!.DeepClone(), ["kind"] = "test", ["source"] = "ai" } : null,
-                ["last_id"] = _test?["id"]?.DeepClone(), ["interrupted_test"] = null, ["handed_over_test"] = null, ["co_backoff_step"] = _step, ["startup"] = Startup(), ["options"] = _options.DeepClone(),
+                ["running"] = _test != null ? new JsonObject { ["id"] = _test["id"]!.DeepClone(), ["kind"] = "test", ["source"] = "ai" } : null,
+                ["last_id"] = _reports.LastOrDefault().Id, ["interrupted_test"] = null, ["handed_over_test"] = null, ["co_backoff_step"] = _step, ["startup"] = Startup(), ["options"] = _options.DeepClone(),
             },
             "get_monitor" => new JsonObject { ["age_seconds"] = 0.4, ["stale"] = false, ["data"] = new JsonObject { ["tctl_c"] = 61.5, ["ppt_w"] = 88, ["fmax_mhz"] = _pbo["fmax"], ["bclk_mhz"] = 100.0, ["htf_limited"] = false, ["htf_cap_mhz"] = null } },
             "get_tuning" => Tuning(),
             "get_log" => new JsonObject { ["lines"] = List(_log.Count, i => new JsonObject { ["seq"] = i + 1, ["text"] = _log[i] }), ["next_after"] = _log.Count, ["last_seq"] = _log.Count, ["missed"] = 0 },
-            "get_test_result" => Result(),
+            "get_test_result" => Result((string?)p["id"]),
             "start_test" => StartTest(p),
             "stop_test" => StopTest(),
             "start_measure" => Measure(),
             "start_htfmax" => Htfmax(),
-            "save_profile" => SaveProfile(p),
-            "load_profile" => Saved(),
+            "save_profile" or "load_profile" => Profile(p, method == "save_profile"),
             "set_startup" => SetStartup(p),
             "set_options" => SetOptions(p),
             "export" => (string?)p["what"] is "memory" or "spd" ? new JsonObject { ["path"] = $"C:\\sim\\{p["what"]}" } : throw new Refusal("invalid_params", "what must be memory or spd."),
@@ -128,32 +148,60 @@ internal sealed class Simulator(string pipeName) : IDisposable
     private static JsonArray List(int count, Func<int, JsonNode> item) => new(Enumerable.Range(0, count).Select(item).ToArray());
     private static JsonObject Pbo(Dictionary<string, int> values) => new(values.Select(v => KeyValuePair.Create(v.Key, (JsonNode?)v.Value)));
     private JsonArray CoList() => List(Cores, i => _co[i]);
-    private bool Running => _test != null && (string)_test["outcome"]! == "running" && DateTime.Now < _testEnds;
+    private JsonArray CsCells() => List(_cs.Length, i => new JsonObject { ["band"] = Bands[i / 3], ["temp"] = Temps[i % 3], ["value"] = _cs[i] });
 
     private JsonNode Tuning() => new JsonObject
     {
         ["co"] = List(Cores, i => new JsonObject { ["core"] = i, ["co"] = _co[i], ["enabled"] = true }),
         ["pbo"] = Pbo(_pbo),
         ["ccd_limits"] = new JsonArray(new JsonObject { ["ccd"] = 0, ["limited"] = _limit > 0, ["set_by"] = _limit > 0 ? "ai" : null, ["mhz"] = _limit > 0 ? _limit : null, ["cores"] = _limitCores?.DeepClone() }),
-        ["curve_shaper"] = new JsonObject { ["supported"] = true, ["readable"] = true, ["cells"] = List(15, i => new JsonObject { ["band"] = Bands[i / 3], ["temp"] = Temps[i % 3], ["value"] = _cs[i] }) },
+        ["curve_shaper"] = new JsonObject { ["supported"] = true, ["readable"] = true, ["cells"] = CsCells() },
         ["limits"] = new JsonObject { ["co_min"] = -50, ["co_max"] = 30, ["max_decrease_per_write"] = MaxDecrease, ["pbo_ceiling"] = Pbo(_ceiling) },
     };
 
+    private JsonObject NewReport(string kind)
+    {
+        string id = $"{kind}-sim-{++_reportId}";
+        var data = new JsonObject { ["id"] = id, ["source"] = "ai", ["outcome"] = kind == "test" ? "running" : "done" };
+        _reports.Add((id, kind, data));
+        if (_reports.Count > 10) _reports.RemoveAt(0);
+        return data;
+    }
+
+    private JsonNode Result(string? id)
+    {
+        var report = id == null ? _reports.LastOrDefault() : _reports.FirstOrDefault(r => r.Id == id);
+        if (report.Data == null) throw new Refusal("not_found", id == null ? "No test or measurement has run since the program started." : $"No result with id \"{id}\".");
+        return new JsonObject { ["kind"] = report.Kind, [report.Kind == "test" ? "test" : "measurement"] = report.Data.DeepClone() };
+    }
+
     private JsonNode StartTest(JsonObject p)
     {
-        if (Running) throw new Refusal("busy", "Not started: a stress test is running.");
-        _align = null;
-        _testEnds = DateTime.Now.AddSeconds(TestSeconds);
-        _test = new() { ["id"] = $"test-sim-{++_tests}", ["source"] = "ai", ["outcome"] = "running", ["mode"] = p["mode"]?.DeepClone(), ["events"] = new JsonArray(), ["auto"] = p["auto_adjust"]?.DeepClone() ?? true };
+        string scope = ((string?)p["scope"] ?? "all").ToUpperInvariant();
+        var cores = p["cores"]?.AsArray().Select(c => (int)c!).Order().ToArray();
+        if (scope is not ("ALL" or "CUSTOM") || (scope == "CUSTOM") != (cores != null))
+            throw new Refusal("invalid_params", "Use scope all or scope custom with cores on a single CCD.");
+        if (cores != null && (cores.Length == 0 || cores.Any(c => c is < 0 or >= Cores) || cores.Distinct().Count() != cores.Length))
+            throw new Refusal("invalid_params", "List one or more distinct physical cores.");
+        _testCores = cores ?? Enumerable.Range(0, Cores).ToArray();
+        _testTime.Restart();
+        _test = NewReport("test");
+        _test["mode"] = p["mode"]?.DeepClone();
+        _test["scope"] = scope;
+        _test["scope_cores"] = cores == null ? null : List(cores.Length, i => cores[i]);
+        _test["events"] = new JsonArray();
+        _test["auto"] = p["auto_adjust"]?.DeepClone() ?? true;
         _log.Add($"AI started a test: {p["mode"]}");
         return new JsonObject { ["id"] = _test["id"]!.DeepClone() };
     }
 
     private JsonNode StopTest()
     {
-        if (!Running) throw new Refusal("not_running", "No test or measurement is running.");
-        _test!["outcome"] = "stopped";
-        return new JsonObject { ["id"] = _test["id"]!.DeepClone() };
+        if (_test == null) throw new Refusal("not_running", "No test or measurement is running.");
+        _test["outcome"] = "stopped";
+        var id = _test["id"]!.DeepClone();
+        _test = null;
+        return new JsonObject { ["id"] = id };
     }
 
     /// <summary>Finishes at once, 12 below the start but never below what a core can hold.</summary>
@@ -163,14 +211,17 @@ internal sealed class Simulator(string pipeName) : IDisposable
         for (int i = 0; i < Cores; i++) _co[i] = Math.Max(start - 12, _unstableBelow[i]);
         _alignedCo = [.. _co];
         _alignedCo[5] += 3;
-        _align = new() { ["id"] = "align-sim", ["source"] = "ai", ["outcome"] = "done", ["co"] = CoList(), ["cores"] = AlignRows() };
-        return new JsonObject { ["id"] = "align-sim", ["max_seconds"] = 640 };
+        var report = NewReport("align");
+        report["co"] = CoList();
+        report["cores"] = AlignRows();
+        return new JsonObject { ["id"] = report["id"]!.DeepClone(), ["max_seconds"] = 640 };
     }
 
     private JsonNode Measure()
     {
-        _align = new() { ["id"] = "measure-sim", ["source"] = "ai", ["outcome"] = "done", ["cores"] = AlignRows() };
-        return new JsonObject { ["id"] = "measure-sim", ["estimated_seconds"] = Cores * 4 };
+        var report = NewReport("measure");
+        report["cores"] = AlignRows();
+        return new JsonObject { ["id"] = report["id"]!.DeepClone(), ["estimated_seconds"] = Cores * 4 };
     }
 
     private int[] _alignedCo = new int[Cores];
@@ -188,41 +239,42 @@ internal sealed class Simulator(string pipeName) : IDisposable
 
     private JsonNode Htfmax()
     {
-        _align = new()
-        {
-            ["id"] = "htfmax-sim", ["source"] = "ai", ["outcome"] = "done",
-            ["htfmax"] = new JsonObject { ["onset_c"] = 72, ["fmax_mhz"] = _pbo["fmax"], ["max_temp_c"] = 88.0, ["points"] = new JsonArray(new JsonObject { ["temp_c"] = 72, ["freq_limit_mhz"] = 5725, ["htfmax_mhz"] = 5725, ["onset"] = true }) },
-        };
-        return new JsonObject { ["id"] = "htfmax-sim", ["max_seconds"] = 360 };
+        var report = NewReport("htfmax");
+        report["htfmax"] = new JsonObject { ["onset_c"] = 72, ["fmax_mhz"] = _pbo["fmax"], ["max_temp_c"] = 88.0, ["points"] = new JsonArray(new JsonObject { ["temp_c"] = 72, ["freq_limit_mhz"] = 5725, ["htfmax_mhz"] = 5725, ["onset"] = true }) };
+        return new JsonObject { ["id"] = report["id"]!.DeepClone(), ["max_seconds"] = 360 };
     }
 
-    private JsonNode SaveProfile(JsonObject p)
+    private JsonNode Profile(JsonObject p, bool save)
     {
-        if (p.Count == 0) throw new Refusal("invalid_params", "Set at least one of co, pbo and cs to true.");
-        if (p.ContainsKey("co")) _savedCo = [.. _co];
-        if (p.ContainsKey("pbo")) _savedPbo = Pbo(_pbo);
+        bool co = (bool?)p["co"] == true, pbo = (bool?)p["pbo"] == true, cs = (bool?)p["cs"] == true;
+        if (!co && !pbo && !cs) throw new Refusal("invalid_params", "Set at least one of co, pbo and cs to true.");
+        if (save && co) _savedCo = [.. _co];
+        if (save && pbo)
+        {
+            _savedPbo = Pbo(_pbo);
+            _savedPbo.Remove("scalar");
+        }
+        if (save && cs) _savedCs = CsCells();
         return Saved();
     }
 
     private JsonNode Saved() => new JsonObject
     {
-        ["co"] = _savedCo is { } co ? List(Cores, i => co[i]) : null, ["pbo"] = _savedPbo?.DeepClone(), ["curve_shaper"] = null,
+        ["co"] = _savedCo is { } co ? List(Cores, i => co[i]) : null, ["pbo"] = _savedPbo?.DeepClone(), ["curve_shaper"] = _savedCs?.DeepClone(),
     };
 
     private JsonObject Startup() => new() { ["apply_pbo"] = _startPbo, ["limit_ccds"] = _startLimit };
 
     private JsonNode SetStartup(JsonObject p)
     {
+        if (p.Count == 0) throw new Refusal("invalid_params", "Give apply_pbo or limit_ccds.");
+        if ((bool?)p["limit_ccds"] == true && _limit == 0) throw new Refusal("not_saved", "No CCD limit is in effect.");
         if (p["apply_pbo"] is { } pbo)
         {
             if ((bool)pbo && _savedCo == null) throw new Refusal("not_saved", "There is no saved CO profile for this CPU.");
             _startPbo = (bool)pbo;
         }
-        if (p["limit_ccds"] is { } limit)
-        {
-            if ((bool)limit && _limit == 0) throw new Refusal("not_saved", "No CCD limit is in effect.");
-            _startLimit = (bool)limit;
-        }
+        if (p["limit_ccds"] is { } limit) _startLimit = (bool)limit;
         var result = Startup();
         result["saved"] = Saved();
         return result;
@@ -272,11 +324,14 @@ internal sealed class Simulator(string pipeName) : IDisposable
 
     private JsonNode FillMemory(JsonObject p)
     {
+        int sources = new[] { "profile", "preset", "config" }.Count(p.ContainsKey);
+        if (sources > 1 || (sources == 0 && p["values"]?.AsArray() is not { Count: > 0 }))
+            throw new Refusal("invalid_params", "Provide one source or individual values.");
         var target = new Dictionary<string, string>();
         void Fill(int rate, int cl, string volts) => (target["Set Mem Clock"], target["Set Tcl"], target["Set VDDIO"]) = ($"DDR5-{rate}", $"{cl}", volts);
         if (p["config"] is { } config)
         {
-            if (JsonNode.Parse((string)config!)?["format"] == null) throw new Refusal("invalid_params", "Not a recognized memory config file.");
+            if (JsonNode.Parse((string)config!) is not JsonObject obj || obj["format"] == null) throw new Refusal("invalid_params", "Not a recognized memory config file.");
             Fill(6000, 30, "1.400");
         }
         else switch ((int?)p["profile"], (string?)p["preset"])
@@ -298,36 +353,32 @@ internal sealed class Simulator(string pipeName) : IDisposable
         }
         _memoryTargets.Clear();
         foreach (var (k, v) in target) _memoryTargets[k] = v;
-        return new JsonObject { ["written_to_bios"] = false, ["changes"] = new JsonArray(target.Select(t => (JsonNode)new JsonObject { ["function"] = t.Key, ["bios"] = _memory[t.Key], ["target"] = t.Value }).ToArray()), ["not_filled"] = new JsonArray(), ["needs_cpu_vddio"] = target.ContainsKey("Set Mem Clock") && !target.ContainsKey("Set APU VDDIO"), ["expert_mode"] = false };
+        bool needsVddio = !target.ContainsKey("Set APU VDDIO") && target.Keys.Any(k => k is "Set Mem Clock" or "Set VDDIO" or "Set DIMM VDDQ");
+        return new JsonObject { ["written_to_bios"] = false, ["changes"] = new JsonArray(target.Select(t => (JsonNode)new JsonObject { ["function"] = t.Key, ["bios"] = _memory[t.Key], ["target"] = t.Value }).ToArray()), ["not_filled"] = new JsonArray(), ["adjusted"] = new JsonArray(), ["needs_cpu_vddio"] = needsVddio, ["expert_mode"] = false };
     }
 
-    private JsonNode Result()
+    private void FinishTest(JsonObject test)
     {
-        if (_align != null) return new JsonObject { ["kind"] = ((string)_align["id"]!).Split('-')[0], ["measurement"] = _align.DeepClone() };
-        if (_test == null) throw new Refusal("not_found", "No test or measurement has run since the program started.");
-        if ((string)_test["outcome"]! == "running" && !Running)
+        bool auto = (bool)test["auto"]!;
+        test["outcome"] = "passed";
+        foreach (int i in _testCores)
         {
-            bool auto = (bool)_test["auto"]!;
-            _test["outcome"] = "passed";
-            for (int i = 0; i < Cores; i++)
-            {
-                if (_co[i] >= _unstableBelow[i]) continue;
-                int from = _co[i];
-                if (auto) while (_co[i] < _unstableBelow[i]) _co[i] += 2;
-                else _test["outcome"] = "core_error";
-                _test["events"]!.AsArray().Add(new JsonObject { ["kind"] = "core_error", ["cores"] = new JsonArray(i), ["co_changes"] = auto ? new JsonArray(new JsonObject { ["core"] = i, ["from"] = from, ["to"] = _co[i] }) : new JsonArray() });
-            }
-            _test["co"] = CoList();
-            _test["stats"] = new JsonArray(new JsonObject
-            {
-                ["test"] = _test["mode"]?.DeepClone(), ["cores"] = null, ["samples"] = 200, ["seconds"] = 100,
-                ["core_freq"] = List(Cores, i => new JsonObject { ["core"] = i, ["avg_mhz"] = _pbo["fmax"] - 100 - 5 * (_co[i] + 20) }),
-                ["target_mhz"] = _pbo["fmax"], ["avg_temp_c"] = 78.5, ["max_temp_c"] = 82.1, ["temp_limit_c"] = 95,
-                ["avg_ppt_w"] = 140.2, ["max_ppt_w"] = 148, ["ppt_limit_w"] = _pbo["ppt"], ["max_tdc_a"] = 95, ["tdc_limit_a"] = _pbo["tdc"],
-                ["max_edc_a"] = 150, ["edc_limit_a"] = _pbo["edc"], ["htf_limited_percent"] = null,
-            });
+            if (_co[i] >= _unstableBelow[i]) continue;
+            int from = _co[i];
+            if (auto) while (_co[i] < _unstableBelow[i]) _co[i] += _step;
+            else test["outcome"] = "core_error";
+            test["events"]!.AsArray().Add(new JsonObject { ["kind"] = "core_error", ["cores"] = new JsonArray(i), ["co_changes"] = auto ? new JsonArray(new JsonObject { ["core"] = i, ["from"] = from, ["to"] = _co[i] }) : new JsonArray() });
+            if (!auto) break;
         }
-        return new JsonObject { ["kind"] = "test", ["test"] = _test.DeepClone() };
+        test["co"] = CoList();
+        test["stats"] = new JsonArray(new JsonObject
+        {
+            ["test"] = test["mode"]?.DeepClone(), ["cores"] = test["scope_cores"]?.DeepClone(), ["samples"] = 200, ["seconds"] = 100,
+            ["core_freq"] = List(_testCores.Length, i => new JsonObject { ["core"] = _testCores[i], ["avg_mhz"] = _pbo["fmax"] - 100 - 5 * (_co[_testCores[i]] + 20) }),
+            ["target_mhz"] = _pbo["fmax"], ["avg_temp_c"] = 78.5, ["max_temp_c"] = 82.1, ["temp_limit_c"] = 95,
+            ["avg_ppt_w"] = 140.2, ["max_ppt_w"] = 148, ["ppt_limit_w"] = _pbo["ppt"], ["max_tdc_a"] = 95, ["tdc_limit_a"] = _pbo["tdc"],
+            ["max_edc_a"] = 150, ["edc_limit_a"] = _pbo["edc"], ["htf_limited_percent"] = null,
+        });
     }
 
     private JsonNode ApplyCo(JsonObject p)
@@ -353,8 +404,18 @@ internal sealed class Simulator(string pipeName) : IDisposable
 
     private JsonNode ApplyCs(JsonObject p)
     {
-        foreach (var c in p["cells"]!.AsArray())
-            _cs[Array.IndexOf(Bands, (string)c!["band"]!) * 3 + Array.IndexOf(Temps, (string)c["temp"]!)] = (int)c["value"]!;
-        return new JsonObject { ["written"] = true, ["verified"] = true };
+        if (p["cells"] is not JsonArray { Count: > 0 } cells) throw new Refusal("invalid_params", "Give at least one cell.");
+        var changes = new Dictionary<int, int>();
+        foreach (var c in cells)
+        {
+            int band = Array.IndexOf(Bands, (string?)c?["band"]), temp = Array.IndexOf(Temps, (string?)c?["temp"]);
+            if (band < 0 || temp < 0 || (int?)c?["value"] is not int value) throw new Refusal("invalid_params", "Invalid Curve Shaper cell.");
+            int index = band * Temps.Length + temp;
+            if (!changes.TryAdd(index, value)) throw new Refusal("invalid_params", "Duplicate Curve Shaper cell.");
+            if (value is < -50 or > 30) throw new Refusal("out_of_range", "Curve Shaper value outside -50 to 30.");
+            if (value < _cs[index] - MaxDecrease) throw new Refusal("step_too_large", "Curve Shaper decrease too large.");
+        }
+        foreach (var (index, value) in changes) _cs[index] = value;
+        return new JsonObject { ["written"] = true, ["verified"] = true, ["cells"] = CsCells() };
     }
 }
