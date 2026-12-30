@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using RyzenPboStudio.Mcp;
@@ -49,6 +50,12 @@ async Task Fails(string name, string tool, object? args, string code)
     var (error, text) = await Call(tool, args);
     Check(name, error && text.StartsWith(code + ":"), text);
 }
+async Task<JsonNode> Report(string? id = null)
+{
+    var (error, text) = await Call("get_test_result", id == null ? null : new { id });
+    if (error) throw new InvalidDataException(text);
+    return JsonNode.Parse(text)!;
+}
 
 var tools = await mcp.ListToolsAsync();
 if (checkDocs) return Documentation.Check(args.ElementAtOrDefault(1) ?? ".", tools);
@@ -67,26 +74,39 @@ var sim = new Simulator(pipe);
 sim.Start();
 await Ok("status", "get_status", null, "V0.0.0-sim");
 await Ok("UI names", "get_status", null, "写入 BIOS");
+var labels = JsonNode.Parse((await Call("get_status")).Text)!["labels"]!;
+Check("core statistics labels", (string)labels["Core stats"]! == "核心统计" && (string)labels["Core errors"]! == "本核报错"
+    && (string)labels["Group steps"]! == "随组回退" && (string)labels["CO history"]! == "CO 回退轨迹");
+Check("alignment labels", (string)labels["Chart"]! == "图表" && (string)labels["Comparison"]! == "对齐图表"
+    && (string)labels["Result table"]! == "结果表格");
 await Ok("monitor", "get_monitor", null, "tctl_c");
+var edcLive = JsonNode.Parse((await Call("get_monitor")).Text)!["data"]!;
+Check("direct monitor EDC", (double)edcLive["edc_a"]! == 45.5 && (double)edcLive["edc_raw_a"]! == 45.5
+    && !(bool)edcLive["edc_estimated"]!);
 await Ok("tuning", "get_tuning", null, "pbo_ceiling");
 await Ok("log", "get_log", new { after = 0, limit = 5 }, "Simulator started");
 await Fails("no result yet", "get_test_result", null, "not_found");
 
-// An omitted numeric field must never become an intentional write of zero.
-async Task RejectMissing(string name, string tool, object args)
+// Missing or misspelled arguments must not send even a preflight request.
+async Task RejectBeforeSend(string name, string tool, object args, string? hint = null)
 {
     int before = sim.Received.Count;
     var (error, text) = await Call(tool, args);
-    Check(name, error && sim.Received.Count == before, text);
+    Check(name, error && sim.Received.Count == before && (hint == null || text.StartsWith("invalid_params:") && text.Contains(hint)), text);
 }
-await RejectMissing("missing core", "apply_co", new { cores = new[] { new { co = 0 } } });
-await RejectMissing("missing CO", "apply_co", new { cores = new[] { new { core = 1 } } });
-await RejectMissing("missing CS value", "apply_cs", new { cells = new[] { new { band = "max", temp = "high" } } });
-await RejectMissing("missing alignment CO", "start_align", new { });
-await RejectMissing("missing CCD", "limit_ccd", new { mhz = 4500 });
-await RejectMissing("missing limit", "limit_ccd", new { ccd = 0 });
-await RejectMissing("missing test name", "start_test", new { mode = "SEQ", steps = new[] { new { rounds = 1 } } });
-await RejectMissing("missing memory value", "fill_memory", new { values = new[] { new { function = "Set Tcl" } } });
+await RejectBeforeSend("missing core", "apply_co", new { cores = new[] { new { co = 0 } } });
+await RejectBeforeSend("missing CO", "apply_co", new { cores = new[] { new { core = 1 } } });
+await RejectBeforeSend("missing CS value", "apply_cs", new { cells = new[] { new { band = "max", temp = "high" } } });
+await RejectBeforeSend("missing alignment CO", "start_align", new { });
+await RejectBeforeSend("missing CCD", "limit_ccd", new { mhz = 4500 });
+await RejectBeforeSend("missing limit", "limit_ccd", new { ccd = 0 });
+await RejectBeforeSend("missing test name", "start_test", new { mode = "SEQ", steps = new[] { new { rounds = 1 } } });
+await RejectBeforeSend("missing memory value", "fill_memory", new { values = new[] { new { function = "Set Tcl" } } });
+await RejectBeforeSend("unexpected status argument", "get_status", new { id = 1 }, "no arguments");
+await RejectBeforeSend("unknown log cursor", "get_log", new { since = 5 }, "after, limit");
+await RejectBeforeSend("unknown PBO field", "apply_pbo", new { ppt = 140, tcd = 120 });
+await RejectBeforeSend("unknown result field", "get_test_result", new { test_id = "test-sim-1" });
+await RejectBeforeSend("unknown step field", "start_test", new { mode = "SEQ", steps = new object[] { new { test = "BKT", seconds = 60 }, new { test = "VT3", secods = 60 } } });
 await Ok("explicit core and CO zero", "apply_co", new { cores = new[] { new { core = 0, co = 0 } } }, "\"verified\":true");
 await Ok("explicit CS zero", "apply_cs", new { cells = new[] { new { band = "max", temp = "high", value = 0 } } }, "\"verified\":true");
 
@@ -110,20 +130,57 @@ await Fails("write during test", "apply_co", new { cores = new[] { new { core = 
 await Fails("unknown result id", "get_test_result", new { id = "unknown" }, "not_found");
 await Fails("measure during test", "start_measure", null, "busy");
 await Ok("result running", "get_test_result", null, "\"outcome\":\"running\"");
+var running = (await Report("test-sim-1"))["test"]!["core_stats"]!;
+Check("live test baseline", (int)running["passed_rounds"]! == 0 && (int)running["elapsed_seconds"]! >= 0
+    && (int)running["cores"]![3]!["initial_co"]! == -20 && (int)running["cores"]![3]!["current_co"]! == -20);
+Check("rank and medal", (string)running["cores"]![0]!["medal"]! == "gold" && (int)running["cores"]![1]!["rank"]! == 2
+    && (string)running["cores"]![1]!["rank_label"]! == "#1" && (string)running["cores"]![1]!["medal"]! == "silver"
+    && (string)running["cores"]![2]!["rank_label"]! == "#3" && running["cores"]![2]!["medal"] == null);
 sim.TestSeconds = 0;
 await Ok("result backed off", "get_test_result", new { id = "test-sim-1" }, "\"from\":-20,\"to\":-18");
 await Ok("result statistics", "get_test_result", new { id = "test-sim-1" }, "\"avg_temp_c\":78.5");
+var edcStats = (await Report("test-sim-1"))["test"]!["stats"]![0]!;
+Check("direct stage EDC", (double)edcStats["max_edc_a"]! == 150 && (double)edcStats["max_edc_raw_a"]! == 150
+    && !(bool)edcStats["max_edc_estimated"]!);
+await Ok("sequence completed last stage", "get_test_result", new { id = "test-sim-1" }, "\"current_test\":\"VT3\"");
+var backedOff = (await Report("test-sim-1"))["test"]!["core_stats"]!;
+var named = backedOff["cores"]![3]!;
+Check("named backoff", (int)backedOff["named_errors"]! == 1 && (int)backedOff["passed_rounds"]! == 1
+    && (int)named["errors"]! == 1 && (int)named["group_backoffs"]! == 0 && (int)named["total_backoff"]! == 2
+    && (int)named["initial_co"]! == -20 && (int)named["current_co"]! == -18 && (string)named["steps"]![0]!["test"]! == "BKT"
+    && JsonNode.DeepEquals(named["last_error"], named["steps"]![0]!["time"]));
 sim.TestSeconds = null;
 await Ok("start again", "start_test", new { mode = "VT3" }, "test-sim-2");
 await Ok("stop", "stop_test", null, "test-sim-2");
+var stopped = (await Report("test-sim-2"))["test"]!;
+Check("stopped test retains own baseline", (string)stopped["outcome"]! == "stopped" && stopped["finished_at"] != null
+    && (int)stopped["core_stats"]!["cores"]![3]!["initial_co"]! == -18 && (int)stopped["core_stats"]!["named_errors"]! == 0);
+Check("previous test stats unchanged", JsonNode.DeepEquals(backedOff, (await Report("test-sim-1"))["test"]!["core_stats"]));
 await Ok("previous result by id", "get_test_result", new { id = "test-sim-1" }, "\"outcome\":\"passed\"");
+await Ok("latest log line", "get_log", new { limit = 1 }, "\"lines\":[{\"seq\":3,\"text\":\"AI started a test: VT3\"}],\"next_after\":3,\"last_seq\":3");
+await Ok("log page after cursor", "get_log", new { after = 1, limit = 1 }, "\"lines\":[{\"seq\":2,\"text\":\"AI started a test: SEQ\"}],\"next_after\":2,\"last_seq\":3");
+await Ok("log at end", "get_log", new { after = 3 }, "\"lines\":[],\"next_after\":3,\"last_seq\":3,\"missed\":0");
 
 await Ok("align", "start_align", new { start_co = -20 }, "align-sim");
 await Ok("align result", "get_test_result", null, "\"kind\":\"align\"");
 Check("align lowered co", sim.Co[0] == -28 && sim.Co[3] == -18);
+var alignment = (await Report())["measurement"]!;
+var chart = alignment["alignment_chart"]!;
+var page = chart["ccds"]![0]!;
+var rows = page["cores"]!.AsArray();
+Check("alignment reference", (int)chart["start_co"]! == -20 && (int)chart["tolerance_mv"]! == 5 && (int)page["reference_core"]! == 0
+    && (bool)rows[0]!["reference"]! && rows[0]!["before_mv"] == null && rows[0]!["after_mv"] == null);
+Check("paired readings", (int)rows[5]!["co"]! == -30 && (int)rows[5]!["after_mv"]! == -15 && !(bool)rows[5]!["aligned"]!
+    && (string)rows[5]!["status"]! == "below_target" && (int)rows[5]!["after_mhz"]! - (int)rows[5]!["before_mhz"]! == (int)rows[5]!["gain_mhz"]!
+    && (double)rows[5]!["before_v"]! > (double)rows[5]!["after_v"]!);
+Check("alignment summary", (int)page["aligned"]! == 6 && (int)page["non_reference_cores"]! == 7
+    && (double)page["mean_abs_after_mv"]! == 15d / 7 && (double)page["mean_abs_before_mv"]! == rows.Skip(1).Average(r => Math.Abs((int)r!["before_mv"]!))
+    && (double)page["mean_gain_mhz"]! == rows.Average(r => (int)r!["gain_mhz"]!) && (int)page["peak_after_mhz"]! == rows.Max(r => (int)r!["after_mhz"]!));
 await Ok("align overshoot", "get_test_result", null, "\"core\":5,\"ccd\":0,\"freq_mhz\":5750,\"errors\":0,\"valid\":true,\"align_state\":\"low\",\"align_delta_mv\":-15");
 await Ok("align fix", "apply_co", new { cores = new[] { new { core = 5, co = -27 } } }, "\"verified\":true");
 await Ok("align measure", "start_measure", null, "measure-sim");
+await Ok("measurement has no chart", "get_test_result", null, "\"alignment_chart\":null");
+Check("previous chart unchanged", JsonNode.DeepEquals(chart, (await Report((string)alignment["id"]!))["measurement"]!["alignment_chart"]));
 await Ok("align fixed", "get_test_result", null, "\"core\":5,\"ccd\":0,\"freq_mhz\":5750,\"errors\":0,\"valid\":true,\"align_state\":\"aligned\"");
 await Fails("align range", "start_align", new { start_co = -31 }, "out_of_range");
 await Ok("limit ccd", "limit_ccd", new { ccd = 0, mhz = 4500 }, "\"verified\":true");
@@ -141,6 +198,7 @@ await Fails("startup without profile", "set_startup", new { apply_pbo = true }, 
 await Fails("no startup setting selected", "set_startup", null, "invalid_params");
 await Fails("save nothing", "save_profile", null, "invalid_params");
 await Fails("false does not save", "save_profile", new { co = false }, "invalid_params");
+await Fails("empty load profile", "load_profile", new { }, "invalid_params");
 await Fails("load nothing", "load_profile", new { pbo = false }, "invalid_params");
 await Fails("no saved CO", "set_startup", new { apply_pbo = true }, "not_saved");
 await Ok("save CS", "save_profile", new { cs = true }, "\"band\":\"max\",\"temp\":\"high\",\"value\":-3");
@@ -201,12 +259,33 @@ await Ok("two unstable cores", "apply_co", new { cores = new[] { new { core = 1,
 await Ok("custom test", "start_test", new { mode = "BKT", scope = "custom", cores = new[] { 3 } }, "test-sim");
 await Ok("custom backoff", "get_test_result", null, "\"from\":-20,\"to\":-17");
 Check("backoff only in scope", sim.Co[1] == -23 && sim.Co[3] == -17);
+var custom = (await Report())["test"]!["core_stats"]!["cores"]!.AsArray();
+Check("custom scope keeps inactive rows", custom.Count == sim.Co.Length && custom.Count(r => (bool)r!["in_scope"]!) == 1
+    && (bool)custom[3]!["in_scope"]! && (int)custom[3]!["total_backoff"]! == 3 && (int)custom[1]!["errors"]! == 0);
 await Ok("manual adjustment off", "start_test", new { mode = "BKT", auto_adjust = false }, "test-sim");
 await Ok("manual error", "get_test_result", null, "\"outcome\":\"core_error\"");
 Check("manual error leaves CO unchanged", sim.Co[1] == -23);
+var unadjusted = (await Report())["test"]!["core_stats"]!["cores"]![1]!;
+Check("named error without backoff", (int)unadjusted["errors"]! == 1 && unadjusted["last_error"] != null && unadjusted["steps"]!.AsArray().Count == 0);
 for (int i = 0; i < 3; i++) await StartHtfmax();
 await Fails("expired result", "get_test_result", new { id = "test-sim-1" }, "not_found");
 await Ok("tenth latest result", "get_test_result", new { id = "test-sim-2" }, "\"outcome\":\"stopped\"");
+
+sim.TestSeconds = null;
+await Ok("set group member at CO cap", "apply_co", new { cores = new[] { new { core = 6, co = 30 } } }, "\"verified\":true");
+await Ok("start group test", "start_test", new { mode = "VT3", rounds = 3, scope = "custom", cores = new[] { 1, 6 } }, "test-sim");
+sim.SimulateCrash(recovery: true);
+sim.SimulateCrash();
+var group = (await Report())["test"]!["core_stats"]!;
+var member = group["cores"]![1]!;
+Check("group events are not named errors", (int)group["unlocated_crashes"]! == 1 && (int)group["named_errors"]! == 0
+    && (int)member["errors"]! == 0 && member["last_error"] == null && (int)member["group_backoffs"]! == 2
+    && (int)member["total_backoff"]! == 6 && (int)member["current_co"]! == -17);
+Check("ordered recovery steps", (int)member["steps"]![0]!["round"]! == 0 && (string)member["steps"]![0]!["kind"]! == "crash_recovery"
+    && (string)member["steps"]![1]!["kind"]! == "crash" && (int)member["steps"]![1]!["from"]! == -20);
+Check("no group increments outside scope or at cap", (int)group["cores"]![0]!["group_backoffs"]! == 0 && (int)group["cores"]![6]!["group_backoffs"]! == 0);
+sim.TestSeconds = 0;
+await Ok("group test completed rounds", "get_test_result", null, "\"passed_rounds\":3");
 
 sim.Enabled = false;
 await Fails("switched off", "get_status", null, "not_allowed");
@@ -242,6 +321,53 @@ sim = new Simulator(pipe);
 sim.Start();
 await Ok("write after restart", "apply_co", new { cores = new[] { new { core = 1, co = -2 } } }, "\"verified\":true");
 Check("written once after restart", sim.Received.Count(r => r.Contains("apply_co")) == 1 && sim.Co[1] == -2);
+
+sim.PboReadErrors["fmax"] = "unsupported";
+await Ok("unsupported PBO status", "get_tuning", null, "\"pbo_status\":{\"fmax\":\"unsupported\"");
+await Fails("unsupported PBO control", "apply_pbo", new { fmax = 5500 }, "unsupported");
+await Fails("empty PBO request", "apply_pbo", null, "invalid_params");
+await Ok("save supported limits", "save_profile", new { pbo = true }, "\"pbo\":{\"fmax\":null,\"ppt\":88");
+var samePbo = await Call("apply_pbo", new { scalar = 1 });
+Check("PBO already matched", !samePbo.Error && samePbo.Text.Contains("\"written\":false,\"verified\":true")
+    && samePbo.Text.Contains("\"verification\":{\"scalar\":{\"requested\":1,\"actual\":1,\"command\":null,\"result\":\"matched\"}}"), samePbo.Text);
+sim.PboWriteErrors["edc"] = "command_failed";
+sim.PboWriteErrors["tdc"] = "mismatch";
+int beforePbo = sim.Received.Count(r => r.Contains("apply_pbo"));
+var partial = await Call("apply_pbo", new { ppt = 140, tdc = 110, edc = 170 });
+Check("PBO write sent once", sim.Received.Count(r => r.Contains("apply_pbo")) == beforePbo + 1);
+Check("partial PBO write", !partial.Error && partial.Text.Contains("\"written\":true,\"verified\":false,\"failed\":[\"edc\",\"tdc\"]")
+    && partial.Text.Contains("\"ppt\":{\"requested\":140,\"actual\":140,\"command\":\"OK\",\"result\":\"matched\"}")
+    && partial.Text.Contains("\"tdc\":{\"requested\":110,\"actual\":75,\"command\":\"OK\",\"result\":\"mismatch\"}")
+    && partial.Text.Contains("\"edc\":{\"requested\":170,\"actual\":150,\"command\":\"FAILED\",\"result\":\"command_failed\"}"), partial.Text);
+await Ok("monitor shows effective PBO", "get_monitor", null, "\"ppt_limit_w\":140,\"tdc_limit_a\":75,\"edc_limit_a\":150");
+sim.PboWriteErrors["ppt"] = "unavailable";
+var unreadable = await Call("apply_pbo", new { ppt = 150 });
+Check("SMU OK without readback", !unreadable.Error && unreadable.Text.Contains("\"verified\":false,\"failed\":[\"ppt\"]")
+    && unreadable.Text.Contains("\"ppt\":null") && unreadable.Text.Contains("\"ppt\":\"read_failed\"")
+    && unreadable.Text.Contains("\"actual\":null,\"command\":\"OK\",\"result\":\"unavailable\""), unreadable.Text);
+sim.PboWriteErrors.Clear();
+await Ok("unrequested PBO error ignored", "apply_pbo", new { tdc = 100 }, "\"verified\":true");
+await Fails("unreadable preflight", "apply_pbo", new { ppt = 120 }, "read_failed");
+sim.PboReadErrors["ppt"] = "layout_unknown";
+await Ok("layout failure", "get_tuning", null, "\"ppt\":\"layout_unknown\"");
+sim.PboReadErrors["ppt"] = "invalid_data";
+await Ok("invalid PBO reading", "get_tuning", null, "\"ppt\":\"invalid_data\"");
+await Fails("PBO read failure rejects entire save", "save_profile", new { pbo = true, co = true }, "read_failed");
+await Ok("previous profile intact", "load_profile", new { pbo = true }, "\"co\":null,\"pbo\":{\"fmax\":null,\"ppt\":88");
+foreach (string name in new[] { "ppt", "edc", "tdc" }) sim.PboReadErrors[name] = "unsupported";
+await Fails("no supported profile limits", "save_profile", new { pbo = true }, "unsupported");
+await sim.DisposeAsync();
+
+sim = new Simulator(pipe) { EstimateEdc = true, TestSeconds = 0 };
+sim.Start();
+edcLive = JsonNode.Parse((await Call("get_monitor")).Text)!["data"]!;
+Check("estimated monitor EDC with raw reading", (double)edcLive["edc_a"]! == 23.3
+    && (double)edcLive["edc_raw_a"]! == 104 && (bool)edcLive["edc_estimated"]! && (int)edcLive["edc_limit_a"]! == 150);
+await Ok("start estimated EDC test", "start_test", new { mode = "VT3" }, "test-sim-1");
+edcStats = (await Report("test-sim-1"))["test"]!["stats"]![0]!;
+Check("separate estimated and raw maxima", (double)edcStats["max_edc_a"]! == 118.4
+    && (double)edcStats["max_edc_raw_a"]! == 150 && (bool)edcStats["max_edc_estimated"]!
+    && (int)edcStats["edc_limit_a"]! == 150);
 await sim.DisposeAsync();
 
 sim = new Simulator(pipe) { Protocol = 2 };
