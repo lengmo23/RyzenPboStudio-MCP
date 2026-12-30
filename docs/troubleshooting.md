@@ -31,7 +31,7 @@ The agent did not get a usable reply. A write may have taken effect and a test c
 
 If `get_monitor` shows `stale: true`, bring the window back from the tray and wait for a new sample. On 4.1.0, keep it visible during tests. From 4.1.1, sampling continues in the tray during tests and measurements.
 
-Stress test statistics skip the first 20 seconds of load and use only qualifying samples. `seconds` spans the first and last such samples. A short run may have no statistics.
+`test.stats` skips the first 20 seconds of load and uses only qualifying samples. `seconds` spans the first and last such samples. A short run may have no such statistics.
 
 ## After sleep or hibernation
 
@@ -39,7 +39,7 @@ From 4.1.1, manual sleep or hibernation stops a running test or measurement. A `
 
 ## PPT / TDC / EDC stay at the old value
 
-Check `verified`, `failed` and `pbo` in the response, then read `get_tuning` and `get_log`. If the BIOS locks the limits, check whether PBO is set to **Enabled** or **Advanced**.
+Compare `pbo` with each requested value, then check `get_tuning` and `get_log`. In 4.1.2 and later, `verification` shows whether the command failed, the reading differed or the app could not verify it. Check `pbo_status` for missing readings. A mismatch alone cannot establish a BIOS lock or a conflict with another app. Do not repeat the write to force a match.
 
 ## Memory targets did not change
 

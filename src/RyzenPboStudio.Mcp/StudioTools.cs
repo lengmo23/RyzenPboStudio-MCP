@@ -11,7 +11,7 @@ namespace RyzenPboStudio.Mcp;
 // Missing constructor arguments otherwise become defaults such as core 0 or CO 0.
 public sealed record CoreCo(
     [property: JsonRequired, Description("Physical core number as shown in the program, from 0")] int Core,
-    [property: JsonRequired, Description("New CO value; more negative means lower voltage")] int Co);
+    [property: JsonRequired, Description("New CO in counts. More negative means lower voltage")] int Co);
 
 public sealed record CsCell(
     [property: JsonRequired, Description("Frequency band: min, low, med, high or max")] string Band,
@@ -27,7 +27,7 @@ public sealed record MemValue(
     [property: JsonRequired, Description("Setting name exactly as in get_memory, e.g. \"Set Tcl\"")] string Function,
     [property: JsonRequired, Description("Value as get_memory shows it, e.g. \"30\", \"1.35\" (volts) or \"6000\" (MT/s)")] string Value);
 
-/// <summary>One tool per method of the program's control interface. All checks and limits are in the program.</summary>
+/// <summary>One tool per method of the program's control interface. The program enforces permissions and hardware limits.</summary>
 [McpServerToolType]
 public sealed class StudioTools(StudioClient studio)
 {
@@ -62,22 +62,22 @@ public sealed class StudioTools(StudioClient studio)
     public Task<CallToolResult> GetStatus(CancellationToken ct) => Run("get_status", null, true, ct);
 
     [McpServerTool(Name = "get_monitor", ReadOnly = true, OpenWorld = false)]
-    [Description("Latest CPU readings are under data. htf_limited indicates HTFmax throttling and htf_cap_mhz is the current cap. bclk_mhz is the real core clock reference (BCLK2), above 100.2 with a raised base clock. fmax_mhz is relative to 100 MHz. When stale is true, show the app window and wait for a fresh sample.")]
+    [Description("Latest CPU readings are under data. If edc_estimated is true, label edc_a as an estimate. edc_raw_a is the raw reading, edc_limit_a the configured limit. htf_limited indicates HTFmax throttling and htf_cap_mhz is the current cap. bclk_mhz is the real core clock reference (BCLK2), above 100.2 with a raised base clock. fmax_mhz is relative to 100 MHz. When stale is true, show the app window and wait for a fresh sample.")]
     public Task<CallToolResult> GetMonitor(CancellationToken ct) => Run("get_monitor", null, true, ct);
 
     [McpServerTool(Name = "get_tuning", ReadOnly = true, OpenWorld = false)]
-    [Description("CO per core, PBO limits, Curve Shaper and CCD frequency limits read from the CPU, plus the ranges AI may write. null means unreadable, not 0.")]
+    [Description("CO in counts by physical core, PBO limits, Curve Shaper, CCD limits and writable ranges. Use enabled core numbers even when there are gaps. Check live pbo and limits.pbo_ceiling per field. Never treat null as 0. From 4.1.2, pbo_status distinguishes unsupported limits from read failures, unknown layouts and invalid data.")]
     public Task<CallToolResult> GetTuning(CancellationToken ct) => Run("get_tuning", null, true, ct);
 
     [McpServerTool(Name = "get_log", ReadOnly = true, OpenWorld = false)]
-    [Description("Run log lines. Without after: the latest ones. Pass next_after from the previous call as after to get only new lines.")]
+    [Description("Omit after for the latest lines. To continue, pass next_after as after. Use limit for page size. Continue while next_after advances and is below last_seq. A positive missed count indicates a gap.")]
     public Task<CallToolResult> GetLog(
         [Description("Return lines after this sequence number")] long? after = null,
         [Description("Number of lines, 1 to 500, default 100")] int? limit = null,
         CancellationToken ct = default) => Run("get_log", StudioJson.Args(("after", after), ("limit", limit)), true, ct);
 
     [McpServerTool(Name = "get_test_result", ReadOnly = true, OpenWorld = false)]
-    [Description("Use the returned id to follow a task. For stress tests, read test.outcome, test.events, test.co and test.stats. A pass after CO adjustments applies to the final values. For measurement, alignment or HTFmax, read measurement.outcome and measurement.cores or measurement.htfmax. After sleep, check get_status and get_tuning before continuing.")]
+    [Description("Pass the id from start_* on every poll. Read test.outcome, test.events, test.co and test.stats. A pass applies to the final CO. Check stage temperatures separately. When max_edc_estimated is true, max_edc_a is the largest estimate. max_edc_raw_a is the independent raw maximum. From Studio 4.1.2, test.core_stats includes per-core CO steps across resumes. Distinguish named errors from group backoffs. For measurements read measurement.outcome, cores or htfmax. A completed alignment can include measurement.alignment_chart with before and after values by CCD. Poll only while the matching task runs. After sleep check get_status and get_tuning.")]
     public Task<CallToolResult> GetTestResult(
         [Description("ID from start_test, start_measure, start_align or start_htfmax. Omit for the latest of up to 10 results since the app started")] string? id = null,
         CancellationToken ct = default) => Run("get_test_result", StudioJson.Args(("id", id)), true, ct);
@@ -115,9 +115,9 @@ public sealed class StudioTools(StudioClient studio)
         Run("apply_co", StudioJson.Args(("cores", cores)), false, ct);
 
     [McpServerTool(Name = "apply_pbo", Destructive = true, OpenWorld = false)]
-    [Description("Writes only the specified PBO limits, up to limits.pbo_ceiling in get_tuning. Check verified, failed and the returned pbo. BIOS locks can leave limits unchanged.")]
+    [Description("Writes only requested fields within limits.pbo_ceiling. Check verified, failed and each returned pbo value against fresh readings. From 4.1.2, verification reports each requested limit's command and readback result. Older versions can report verified even on mismatch. Report unavailable and mismatched values separately. Do not repeat writes to force a match.")]
     public Task<CallToolResult> ApplyPbo(
-        [Description("FMax in MHz, a multiple of 25; not on Ryzen 5000")] int? fmax = null,
+        [Description("Fmax in MHz, a multiple of 25. Check pbo.fmax and limits.pbo_ceiling.fmax before requesting a change")] int? fmax = null,
         [Description("PPT in W")] int? ppt = null,
         [Description("EDC in A")] int? edc = null,
         [Description("TDC in A")] int? tdc = null,
@@ -130,7 +130,7 @@ public sealed class StudioTools(StudioClient studio)
         Run("apply_cs", StudioJson.Args(("cells", cells)), false, ct);
 
     [McpServerTool(Name = "start_align", Destructive = true, OpenWorld = false)]
-    [Description("Runs Voltage Alignment and returns an id and the longest run time at once; follow it with get_test_result. It sets every core to start_co, then lowers CO by itself, often by far more than 5, until the cores of each CCD need the same voltage and reach their frequency plateau. The PC must stay idle. Can crash the PC; the result is not stability tested. done does not mean aligned: check align_state of every core in the result, high = voltage still above the reference core, low = lowered too far.")]
+    [Description("Starts Voltage Alignment and returns an id and max_seconds. It sets all enabled cores to start_co, then lowers CO automatically, often by more than 5. Keep the PC idle. It can crash and still needs stability testing. When done, compare measurement.alignment_chart.ccds when available and check align_state per CCD before individual repairs. Count high and low together across enabled cores, including those at co_min. align_delta_mv is a voltage difference in mV.")]
     public Task<CallToolResult> StartAlign(
         [Description("CO every core starts from, -30 to 30. 0 is conservative, -10 medium, -20 aims for the lowest voltage")] int start_co,
         CancellationToken ct) => Run("start_align", StudioJson.Args(("start_co", start_co)), false, ct);
@@ -144,18 +144,18 @@ public sealed class StudioTools(StudioClient studio)
         CancellationToken ct = default) => Run("limit_ccd", StudioJson.Args(("ccd", ccd), ("mhz", mhz), ("cores", cores)), false, ct);
 
     [McpServerTool(Name = "save_profile", Destructive = true, OpenWorld = false)]
-    [Description("Saves what the CPU runs now as the program's profile, replacing the saved one, and returns the saved values. The startup apply writes these. Save only values that passed a stability test, after the user agreed.")]
+    [Description("Set at least one of co, pbo or cs to true. Replaces the selected profiles with live settings. Save only tested values with user approval. On read_failed, check get_tuning and get_log before trying again. Verify the saved values against the tested settings before enabling startup apply.")]
     public Task<CallToolResult> SaveProfile(
         [Description("Save CO")] bool? co = null,
-        [Description("Save FMax, PPT, EDC and TDC; Scalar is not saved")] bool? pbo = null,
+        [Description("Save supported Fmax, PPT, EDC and TDC limits. Scalar is excluded. From 4.1.2 all supported limits must be readable.")] bool? pbo = null,
         [Description("Save Curve Shaper")] bool? cs = null,
         CancellationToken ct = default) => Run("save_profile", StudioJson.Args(("co", co), ("pbo", pbo), ("cs", cs)), false, ct);
 
     [McpServerTool(Name = "load_profile", Destructive = false, OpenWorld = false)]
-    [Description("Shows the saved values in the program's editors and returns them. Writes nothing to the CPU: use apply_co, apply_pbo and apply_cs for that. null means nothing was saved.")]
+    [Description("Set at least one of co, pbo or cs to true. Loads the selected values into the editors and returns the saved profiles. Leaves the CPU unchanged. A null profile means that part has no saved values.")]
     public Task<CallToolResult> LoadProfile(
         [Description("Load CO")] bool? co = null,
-        [Description("Load FMax, PPT, EDC and TDC")] bool? pbo = null,
+        [Description("Load Fmax, PPT, EDC and TDC")] bool? pbo = null,
         [Description("Load Curve Shaper")] bool? cs = null,
         CancellationToken ct = default) => Run("load_profile", StudioJson.Args(("co", co), ("pbo", pbo), ("cs", cs)), false, ct);
 

@@ -13,8 +13,8 @@ RyzenPboStudio-MCP lets your AI agent overclock AMD Ryzen processors and DDR5 me
 
 ## Key features
 
-- **CPU tuning**: Set PBO limits, Curve Optimizer (CO) and Curve Shaper, and align core voltages.
-- **Stability testing**: Follow each y-cruncher run by ID, review the results and see which cores needed a higher CO.
+- **CPU tuning**: Set PBO limits, Curve Optimizer (CO) and Curve Shaper. Align core voltages and compare clocks and voltages before and after on each CCD.
+- **Stability testing**: Follow each y-cruncher run by ID and see which cores reported errors and which had their CO raised as a group.
 - **Memory tuning**: Read DDR5 modules, EXPO / XMP profiles and presets, and fill in target values for you to review.
 - **Crash recovery**: Pick up again after a freeze or restart, using the notes the agent keeps.
 - **Limits you control**: AMD Ryzen PBO Studio checks every write. Only you can write memory settings to the BIOS.
@@ -32,7 +32,7 @@ Access is off by default. After you turn on **MCP control** in AMD Ryzen PBO Stu
 
 - Windows 10 / 11 x64
 - A Ryzen 5000, 7000 or 9000 series processor. Memory tuning requires DDR5
-- [AMD Ryzen PBO Studio](https://github.com/lengmo23/RyzenPboStudio/releases/latest) **4.1.0 or later** (4.1.1 or later for monitoring tests in the tray and handling sleep)
+- [AMD Ryzen PBO Studio](https://github.com/lengmo23/RyzenPboStudio/releases/latest) **4.1.0 or later**. Tray monitoring during tests and sleep recovery require 4.1.1 or later. Per-limit PBO readback checks, per-core error history and alignment comparisons require 4.1.2 or later.
 - An AI agent that supports stdio MCP servers, such as Claude Code, Codex, Cursor, Gemini CLI or VS Code
 
 CPU tuning is not available on platforms without PBO support, such as non-HX laptop processors and A620 / B840 motherboards that do not expose the SMU interface.
@@ -89,9 +89,13 @@ Check that the reply shows your CPU model and the current settings. This prompt 
 
 The skills are written in English and tell the agent to reply in your language, using the button names shown in the app.
 
+During CPU tuning, the agent checks each requested PBO limit against live readings. It reports the stability test result separately from whether temperatures met your targets.
+
 ## Tools
 
-See the [tool reference](docs/tool-reference.md) for parameters and limits.
+With Studio 4.1.2, `get_monitor` and `get_test_result` identify EDC estimates and preserve raw readings. The configured limit stays separate.
+
+RyzenPboStudio-MCP 1.0.2 provides 22 tools. See the [tool reference](docs/tool-reference.md) for parameters and limits.
 
 - **Status and results** (5 tools)
   - `get_status`, `get_monitor`, `get_tuning`, `get_log`, `get_test_result`
@@ -116,7 +120,7 @@ The MCP server only forwards requests. It never touches the hardware and does no
 | --- | --- |
 | CO and Curve Shaper | Lower each value by at most 5 per write. Voltage alignment lowers CO step by step on its own, and can go much further |
 | Desktop PPT / TDC / EDC | For each limit, use the higher of the initial value and the desktop recommendation of 162 W / 120 A / 180 A (one CCD) or 270 W / 210 A / 255 A (two CCDs) |
-| FMax, Scalar and laptop power and current limits | Stay at or below the initial values. The app reads them at startup or when you turn on MCP control. See `get_tuning` → `limits.pbo_ceiling` |
+| Fmax, Scalar and laptop power and current limits | Stay at or below the initial values. The app reads them at startup or when you turn on MCP control. See `get_tuning` → `limits.pbo_ceiling` |
 | Memory | Fill in target values. Only you can click **Write to BIOS** |
 | MCP control and Expert mode | Nothing. Only you can switch them |
 

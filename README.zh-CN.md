@@ -13,8 +13,8 @@ RyzenPboStudio-MCP 让 AI Agent 帮你超频 AMD Ryzen 处理器和 DDR5 内存�
 
 ## 主要功能
 
-- **CPU 调参**：设置 PBO 限制、Curve Optimizer（CO）和 Curve Shaper，并对齐核心电压。
-- **稳定性测试**：按任务 ID 跟踪 y-cruncher 测试，查看结果和哪些核心回退了 CO。
+- **CPU 调参**：设置 PBO 限制、Curve Optimizer（CO）和 Curve Shaper，对齐核心电压，并按 CCD 比较对齐前后的频率和电压。
+- **稳定性测试**：按任务 ID 跟踪 y-cruncher 测试，区分哪些核心报过错、哪些核心随组回退了 CO。
 - **内存调参**：读取 DDR5 内存条、EXPO / XMP 档位和预设，填写目标值供你核对。
 - **死机恢复**：死机或重启后，根据 AI 保存的记录继续。
 - **由你控制的限制**：每次写入都由 AMD Ryzen PBO Studio 检查。内存设置只能由你写入 BIOS。
@@ -32,7 +32,7 @@ RyzenPboStudio-MCP 让 AI Agent 帮你超频 AMD Ryzen 处理器和 DDR5 内存�
 
 - Windows 10 / 11 x64
 - Ryzen 5000、7000 或 9000 系列处理器。内存调参只支持 DDR5
-- [AMD Ryzen PBO Studio](https://github.com/lengmo23/RyzenPboStudio/releases/latest) **4.1.0 或更高版本**（托盘测试监控和睡眠恢复功能需要 4.1.1 或更高版本）
+- [AMD Ryzen PBO Studio](https://github.com/lengmo23/RyzenPboStudio/releases/latest) **4.1.0 或更高版本**。托盘测试监控和睡眠恢复功能需要 4.1.1 或更高版本。逐项验证 PBO 回读值、逐核报错记录和对齐前后对比需要 4.1.2 或更高版本。
 - 支持 stdio MCP 的 AI Agent，例如 Claude Code、Codex、Cursor、Gemini CLI 或 VS Code
 
 不支持 PBO 的平台不能进行 CPU 调参，例如非 HX 的笔记本处理器，以及未开放 SMU 接口的 A620 / B840 主板。
@@ -89,9 +89,13 @@ RyzenPboStudio-MCP 让 AI Agent 帮你超频 AMD Ryzen 处理器和 DDR5 内存�
 
 Skill 用英文编写，会要求 AI 用你的语言回复，并使用软件中显示的按钮名称。
 
+调校 CPU 时，AI 会逐项核对请求的 PBO 限制与实际读数，并分别说明稳定性测试是否通过、温度是否达标。
+
 ## 工具
 
-参数和限制见[工具说明](docs/zh-CN/tool-reference.md)。
+搭配主软件 4.1.2 使用时，`get_monitor` 和 `get_test_result` 会标明 EDC 估算值，保留原始读数并单独返回设定上限。
+
+RyzenPboStudio-MCP 1.0.2 提供 22 个工具。参数和限制见[工具说明](docs/zh-CN/tool-reference.md)。
 
 - **状态和结果**（5 个工具）
   - `get_status`、`get_monitor`、`get_tuning`、`get_log`、`get_test_result`
@@ -116,7 +120,7 @@ MCP Server 只转发请求，不访问硬件，也不需要管理员权限。以
 | --- | --- |
 | CO 和 Curve Shaper | 每次写入最多将每个值降低 5。电压对齐会自动逐步降低 CO，幅度可能大得多 |
 | 台式机 PPT / TDC / EDC | 每项上限取初始值和推荐值中较高的一个。单 CCD 推荐 162 W / 120 A / 180 A，双 CCD 推荐 270 W / 210 A / 255 A |
-| FMax、Scalar 和笔记本功耗及电流限制 | 不能超过初始值。软件在启动或打开 MCP 控制时读取初始值，实际上限见 `get_tuning` → `limits.pbo_ceiling` |
+| Fmax、Scalar 和笔记本功耗及电流限制 | 不能超过初始值。软件在启动或打开 MCP 控制时读取初始值，实际上限见 `get_tuning` → `limits.pbo_ceiling` |
 | 内存 | 填写目标值。只有你能点击“写入 BIOS” |
 | MCP 控制和专家模式 | 不能操作，只能由你切换 |
 

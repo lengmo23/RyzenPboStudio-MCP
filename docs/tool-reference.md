@@ -4,6 +4,8 @@
 
 The agent chooses these tools by itself. You do not need to call them by name.
 
+Use the exact argument names below. The server rejects unknown names, including fields inside array entries, before forwarding any part of a request.
+
 **Read-only** tools never change anything. **Can affect the system** marks tools that write settings or can crash the PC when settings are unstable. All limits are enforced by AMD Ryzen PBO Studio.
 
 - **[Status and results](#status-and-results)** (5 tools)
@@ -50,13 +52,15 @@ CPU and cores, the running test or measurement, an interrupted test, a test cut 
 
 Latest CPU readings are under `data`. `htf_limited` indicates HTFmax throttling and `htf_cap_mhz` is the current cap. `bclk_mhz` is the real core clock reference (BCLK2), above 100.2 with a raised base clock. `fmax_mhz` is relative to 100 MHz. When `stale` is true, show the app window and wait for a fresh sample.
 
+From Studio 4.1.2, `edc_a` matches the monitor. If `edc_estimated` is true, show ≈ with the value and use `edc_raw_a` for the raw reading. Otherwise `edc_a` is the raw reading or `null`. Use `edc_limit_a` to verify the configured limit. Older versions can omit the new fields.
+
 **Parameters:** None
 
 ### `get_tuning`
 
 **Read-only**
 
-CO per core, PBO limits, Curve Shaper and CCD frequency limits read from the CPU, plus the ranges AI may write. null means unreadable, not 0.
+Returns live CO per core, PBO limits, Curve Shaper, CCD frequency limits and the ranges AI may write. Never substitute 0 for `null`. From 4.1.2, `pbo_status` reports each limit as `ok`, `unsupported`, `read_failed` (temporary read failure), `layout_unknown` (unrecognized PM Table) or `invalid_data`. Only `ok` gives a usable value.
 
 **Parameters:** None
 
@@ -64,7 +68,7 @@ CO per core, PBO limits, Curve Shaper and CCD frequency limits read from the CPU
 
 **Read-only**
 
-Run log lines. Without after: the latest ones. Pass next_after from the previous call as after to get only new lines.
+Omit `after` for the latest log lines. To continue, pass the previous `next_after` as `after`. Use `limit` to set the page size. Continue while `next_after` advances and remains below `last_seq`. A positive `missed` count indicates a gap.
 
 **Parameters:**
 
@@ -75,7 +79,42 @@ Run log lines. Without after: the latest ones. Pass next_after from the previous
 
 **Read-only**
 
-Use the returned `id` to follow a task. For a stress test, read `test.outcome`. A `passed` result with CO changes in `test.events` applies to the final `test.co`. Each entry in `test.stats` summarizes clock speed, temperature, power, current and HTFmax under load. For measurement, alignment or HTFmax, read `measurement.outcome` and `measurement.cores` or `measurement.htfmax`. After sleep, check `get_status` and `get_tuning` before continuing.
+Use the returned `id` to follow a task. For a stress test, read `test.outcome`. A `passed` result with CO changes in `test.events` applies to the final `test.co`. Each entry in `test.stats` summarizes clock speed, temperature, power, current and HTFmax under load. Even if the test passed, check each stage’s `avg_temp_c` and `max_temp_c` against the agreed temperature targets.
+
+In each stage, `max_edc_a` is the largest available estimate when `max_edc_estimated` is true. `max_edc_raw_a` is the independent maximum of all valid raw readings, including samples without estimates. If no estimate is available, both maxima show the raw maximum or `null`, and the flag is false. An estimated maximum cannot establish the actual peak current.
+
+For measurement, alignment or HTFmax, read `measurement.outcome` and `measurement.cores` or `measurement.htfmax`. After sleep, check `get_status` and `get_tuning` before continuing.
+
+AMD Ryzen PBO Studio 4.1.2 adds the following details to protocol 1. Older versions omit them. Use the original fields above when details are missing or `null`. Never fill missing readings with 0.
+
+**Stress tests · `test.core_stats`**
+
+| Fields | Meaning |
+| --- | --- |
+| `started_at`, `elapsed_seconds`, `passed_rounds` | Start time, elapsed time and consecutive rounds passed in the current stage with the current settings. |
+| `named_errors`, `unlocated_crashes` | Total times individual cores were named in errors, and crashes without an identified core. One error can name several cores. Recovery adds no extra crash. |
+| `cores` | Every enabled `core` with its `ccd`, `in_scope` for the current stage, `initial_co` and `current_co`. Core numbers retain gaps for disabled slots. |
+| `errors`, `last_error` | Count and last time an error named this core. A group CO increase alone does not identify a failing core. |
+| `group_backoffs`, `total_backoff` | Number of group increases for this core after a crash or recovery, and the sum of all its CO increases in counts. |
+| `steps` | CO increases in time order, including retained history from before a resume. Each entry gives `time`, `test`, `round`, `kind` (`core_error`, `crash` or `crash_recovery`), `from` and `to`. Recovery uses round 0. |
+
+Use `test.events` to inspect incidents. The same incident can appear in the totals and in several cores’ steps. Count it only once.
+
+**Voltage alignment · `measurement.alignment_chart`**
+
+The chart is available only for a completed `align` with at least one valid before-and-after pair. Otherwise it is `null`. It reports `start_co`, `tolerance_mv` and a `ccds` array.
+
+| Fields | Meaning |
+| --- | --- |
+| `ccd`, `reference_core`, `aligned`, `non_reference_cores` | CCD, reference core, number of aligned cores and total number of non-reference cores. |
+| `peak_before_mhz`, `peak_after_mhz`, `mean_gain_mhz` | Peak frequencies and mean frequency change across cores with paired measurements. |
+| `mean_abs_before_mv`, `mean_abs_after_mv` | Mean absolute deviations from the reference, using only non-reference cores with both deviations available. |
+| `cores` | Each `core` with its `co` and the flags `reference`, `stopped` and `aligned`. |
+| `before_mhz`, `after_mhz`, `gain_mhz`, `before_v`, `after_v` | Frequencies, frequency change and the voltages used for alignment, in volts. When `start_co` is negative, the before values come from the default voltage measurement at CO 0, otherwise they are measured at `start_co`. |
+| `before_mv`, `after_mv` | Signed voltage deviations in mV at the same frequency relative to this CCD’s reference core. The reference itself has `null` deviations. |
+| `status`, `note` | Machine-readable status (`error_stop`, `reference`, `unavailable`, `aligned`, `below_target` or `above_target`) and a localized explanation. |
+
+Both sets of core rows include the rank within the CCD. `rank` is numeric, `rank_label` shows `#1` for both leading cores and then `#3` onward, and `medal` is `gold`, `silver` or `null`. Missing rankings are `null`. Use `measurement.cores` and its `align_state` to assess corrections. A chart deviation alone does not justify another CO decrease.
 
 **Parameters:**
 
@@ -114,7 +153,9 @@ Measures frequency, effective frequency and voltage of each core under a single-
 
 **Can affect the system**
 
-Runs Voltage Alignment and returns an id and the longest run time at once; follow it with get_test_result. It sets every core to start_co, then lowers CO by itself, often by far more than 5, until the cores of each CCD need the same voltage and reach their frequency plateau. The PC must stay idle. Can crash the PC; the result is not stability tested. done does not mean aligned: check align_state of every core in the result, high = voltage still above the reference core, low = lowered too far.
+Starts Voltage Alignment and returns `id` and `max_seconds`. It sets each enabled core to `start_co` and automatically lowers CO, often by more than 5 counts. Keep the PC idle. It can crash during alignment. The resulting CO still needs a stability test.
+
+When `measurement.outcome` is `done`, check `align_state` for each enabled core. For each CCD, count `high` and `low` together, including cores already at `co_min`. If at least half are affected, the CPU skill asks the user to close demanding programs and repeat alignment from the same starting CO before individual corrections.
 
 **Parameters:**
 
@@ -142,7 +183,7 @@ For all four tools, `written: false` means the setting was already in effect. If
 
 **Can affect the system**
 
-Writes CO for the listed cores and leaves the others unchanged. Each core can go at most 5 lower per call. Supply both `core` and `co` for every entry, including zero values. Recheck `get_tuning` after sleep or a restart.
+Writes CO for the listed cores and leaves the others unchanged. Each call can lower CO by up to 5 steps per core. The measured voltage difference `align_delta_mv` is in mV. Supply both `core` and `co` for every entry, including zero values. Recheck `get_tuning` after sleep or a restart.
 
 **Parameters:**
 
@@ -154,11 +195,17 @@ Writes CO for the listed cores and leaves the others unchanged. Each core can go
 
 **Can affect the system**
 
-Writes only the specified PBO limits, up to `limits.pbo_ceiling` in `get_tuning`. Check `verified`, `failed` and the returned `pbo`. BIOS locks can leave limits unchanged.
+Writes only the specified PBO limits, up to `limits.pbo_ceiling` in `get_tuning`. From 4.1.2, an unsupported request returns `unsupported`. If the app cannot read a requested limit before writing, it returns `read_failed`. Both errors leave all limits unchanged.
+
+When the tool returns a result, `written` indicates whether it attempted a write. From 4.1.2, `verification` includes only requested limits. Each entry gives `requested`, `actual` (or `null`), the SMU `command` status (`null` if already set), and a `result` of `matched`, `mismatch`, `unavailable` or `command_failed`. See `pbo` for live values and `pbo_status` for their read status.
+
+Only a match for every requested value and successful commands and CPPC restoration yield `verified: true`. Check `failed` for affected limits and any `cppc_max_perf_restore` failure. Older versions can report `verified: true` even with missing or conflicting readbacks. Compare each requested value with `pbo` and a fresh `get_tuning` reading. Never repeat writes to force a match.
+
+For PPT, TDC and EDC, also check the limits in a fresh `get_monitor` sample or the next test’s `test.stats`. Report mismatches and unreadable values separately. A `null` reading alone cannot establish a BIOS lock.
 
 **Parameters:**
 
-- `fmax` (integer, optional): FMax in MHz, a multiple of 25; not on Ryzen 5000
+- `fmax` (integer, optional): Fmax in MHz, a multiple of 25. Check `pbo.fmax` and `limits.pbo_ceiling.fmax` before requesting a change.
 - `ppt` (integer, optional): PPT in W
 - `edc` (integer, optional): EDC in A
 - `tdc` (integer, optional): TDC in A
@@ -223,16 +270,20 @@ Fills targets on the **Memory OC** page. Only the user can click **Write to BIOS
 
 ## Profiles and program settings
 
+For both `save_profile` and `load_profile`, set at least one of `co`, `pbo` and `cs` to `true`.
+
 ### `save_profile`
 
 **Can affect the system**
 
 Saves what the CPU runs now as the program's profile, replacing the saved one, and returns the saved values. The startup apply writes these. Save only values that passed a stability test, after the user agreed.
 
+From 4.1.2, saving PBO skips unsupported limits and returns `unsupported` if none can be saved. Any unreadable supported limit causes `read_failed` before any selected profile changes. Check `get_tuning` and `get_log`. A `null` Fmax alone does not explain the failure. Before enabling startup apply, check that the saved values match the tested settings.
+
 **Parameters:**
 
 - `co` (boolean, optional): Save CO
-- `pbo` (boolean, optional): Save FMax, PPT, EDC and TDC; Scalar is not saved
+- `pbo` (boolean, optional): Save Fmax, PPT, EDC and TDC; Scalar is not saved
 - `cs` (boolean, optional): Save Curve Shaper
 
 ### `load_profile`
@@ -242,7 +293,7 @@ Shows the saved values in the program's editors and returns them. Writes nothing
 **Parameters:**
 
 - `co` (boolean, optional): Load CO
-- `pbo` (boolean, optional): Load FMax, PPT, EDC and TDC
+- `pbo` (boolean, optional): Load Fmax, PPT, EDC and TDC
 - `cs` (boolean, optional): Load Curve Shaper
 
 ### `set_startup`

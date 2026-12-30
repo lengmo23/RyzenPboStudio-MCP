@@ -29,9 +29,11 @@ Keep the app running and avoid other demanding programs during tests. On 4.1.0 k
 | 3. Set goals | Asks for your goals | Choose the clock, the temperature, and conservative, medium or extreme voltage |
 | 4. Limit CCD1 (two CCDs only) | Limits the maximum clock of CCD1 | Accept or decline |
 | 5. Align voltages | Lowers CO automatically, then checks and corrects it | Wait about 10 minutes, or 20 with two CCDs. Do not use the PC |
-| 6. Check clocks and temperature | Runs short tests and adjusts CO or FMax | If the temperature is above your goal, decide whether to accept it |
+| 6. Check clocks and temperature | Runs short tests and adjusts CO or Fmax | If the temperature is above your goal, decide whether to accept it |
 | 7. Test stability | Runs the sequential test. The program raises CO on failing cores and repeats | Wait about 80 minutes, longer if errors occur |
 | 8. Recheck and save | Measures the temperature again and compares before and after | Decide whether to save the result and apply it at startup |
+
+From 4.1.2, the agent can compare voltages and clocks before and after alignment on each CCD. It can also explain why a core’s CO increased. If a test crashes without identifying a core, the app may raise CO for a group. That alone does not establish which core failed.
 
 ## Memory overclocking
 

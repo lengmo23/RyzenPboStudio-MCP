@@ -4,6 +4,8 @@
 
 这些工具由 AI 自己选择和调用，你不需要记工具名。
 
+参数名须与下文一致。遇到未知参数名时，MCP Server 会在转发前拒绝整个请求，数组元素中的字段名也会检查。
+
 **只读**的工具不会修改任何设置。标有**可能影响系统**的工具会写入设置，或在参数不稳定时导致死机。所有限制都由 AMD Ryzen PBO Studio 执行。
 
 - **[状态和结果](#状态和结果)**（5 个工具）
@@ -50,13 +52,15 @@
 
 `data` 包含最新的 CPU 读数。`htf_limited` 为 true 表示高温频率墙（HTFmax）正在降低频率，`htf_cap_mhz` 是当前温度下的上限。`bclk_mhz` 是核心的实际外频（BCLK2），超外频时高于 100.2。`fmax_mhz` 按 100 MHz 外频计。`stale` 为 true 时读数已过期，请打开软件窗口，等待刷新。
 
+主软件 4.1.2 起，`edc_a` 与监控界面一致。`edc_estimated` 为 true 时用「≈」标明估算，原始读数见 `edc_raw_a`。否则 `edc_a` 为原始读数或 `null`。核对设定上限时使用 `edc_limit_a`。旧版可能缺少新增字段。
+
 **参数：** 无
 
 ### `get_tuning`
 
 **只读**
 
-返回从 CPU 读取的每核 CO、PBO 限制、Curve Shaper 和 CCD 频率限制，以及 AI 可以写入的范围。null 表示无法读取，不是 0。
+返回从 CPU 读取的每核 CO、PBO 限制、Curve Shaper 和 CCD 频率限制，以及 AI 可以写入的范围。请勿将 `null` 当作 0。主软件 4.1.2 起，`pbo_status` 逐项返回 `ok`（读数有效）、`unsupported`（不支持）、`read_failed`（暂时读取失败）、`layout_unknown`（无法识别 PM Table 布局）或 `invalid_data`（数据无效）。只有 `ok` 对应的值可用。
 
 **参数：** 无
 
@@ -64,7 +68,7 @@
 
 **只读**
 
-返回运行日志。不填 `after` 时返回最新的几行。把上次返回的 `next_after` 作为 `after`，就只返回新增的行。
+省略 `after` 时返回最新的日志。继续读取时，将上次返回的 `next_after` 传给 `after`。用 `limit` 指定每次读取的行数。只要 `next_after` 仍在递增且小于 `last_seq`，就继续翻页。`missed` 为正数表示有日志缺失。
 
 **参数：**
 
@@ -75,7 +79,42 @@
 
 **只读**
 
-用启动任务时返回的 `id` 查询进度。压力测试看 `test.outcome`。结果为 `passed` 且 `test.events` 中有 CO 回退记录时，通过测试的是最终的 `test.co`。`test.stats` 按测试汇总满载时的频率、温度、功耗、电流和 HTFmax 限频情况。单核测量、电压对齐和 HTFmax 测试看 `measurement.outcome`，详情见 `measurement.cores` 或 `measurement.htfmax`。睡眠唤醒后，先用 `get_status` 和 `get_tuning` 核对状态和参数。
+用启动任务时返回的 `id` 查询进度。压力测试看 `test.outcome`。结果为 `passed` 且 `test.events` 中有 CO 回退记录时，通过测试的是最终的 `test.co`。`test.stats` 按测试汇总满载时的频率、温度、功耗、电流和 HTFmax 限频情况。即使测试通过，也要逐阶段核对平均温度 `avg_temp_c` 和最高温度 `max_temp_c` 是否符合约定的温度目标。
+
+每个阶段中，`max_edc_estimated` 为 true 时，`max_edc_a` 为最大估算值。`max_edc_raw_a` 单独统计全部有效原始读数的最大值，包含未能估算的样本。整段没有估算值时，两项都返回原始最大值或 `null`，标记为 false。估算最大值不能用来判断实际峰值电流。
+
+单核测量、电压对齐和 HTFmax 测试看 `measurement.outcome`，详情见 `measurement.cores` 或 `measurement.htfmax`。睡眠唤醒后，先用 `get_status` 和 `get_tuning` 核对状态和参数。
+
+主软件 4.1.2 起在协议 1 中增加以下数据。旧版省略这些字段。字段缺失或为 `null` 时，请使用上面的原有字段，切勿将缺失读数填为 0。
+
+**压力测试 · `test.core_stats`**
+
+| 字段 | 含义 |
+| --- | --- |
+| `started_at`、`elapsed_seconds`、`passed_rounds` | 开始时间、已用秒数，以及当前阶段按当前配置连续通过的轮数。 |
+| `named_errors`、`unlocated_crashes` | 各核心被点名报错的总次数，以及无法定位核心的崩溃次数。一次报错可能点名多个核心。异常恢复不重复计为崩溃。 |
+| `cores` | 列出所有启用核心的 `core`、所属 `ccd`、是否在当前阶段测试范围内 `in_scope`、初始值 `initial_co` 和当前值 `current_co`。编号保留屏蔽槽位造成的空缺。 |
+| `errors`、`last_error` | 本核被点名报错的次数和最近一次时间。仅凭随组回退无法认定本核出错。 |
+| `group_backoffs`、`total_backoff` | 崩溃或异常恢复时本核随组调高 CO 的次数，以及本核历次调高 CO 的累计档数。 |
+| `steps` | 按时间列出每次实际调高 CO 的记录，包括续跑前保留的历史。每条含 `time`、`test`、`round`、`kind`（`core_error`、`crash` 或 `crash_recovery`）、`from` 和 `to`。异常恢复的轮次为 0。 |
+
+可用 `test.events` 核对事件。同一事件可能同时出现在汇总和多个核心的回退记录中，只计一次。
+
+**电压对齐 · `measurement.alignment_chart`**
+
+仅当 `align` 完成且至少有一组有效的前后配对测量时提供对比数据，其余情况为 `null`。数据包含起始 CO `start_co`、对齐容差 `tolerance_mv` 和 `ccds` 数组。
+
+| 字段 | 含义 |
+| --- | --- |
+| `ccd`、`reference_core`、`aligned`、`non_reference_cores` | CCD 编号、参考核、已对齐核心数和非参考核总数。 |
+| `peak_before_mhz`、`peak_after_mhz`、`mean_gain_mhz` | 对齐前后的峰值频率和平均频率变化，仅统计前后测量均有效的核心。 |
+| `mean_abs_before_mv`、`mean_abs_after_mv` | 相对参考核的平均绝对偏差，仅统计前后偏差均有效的非参考核。 |
+| `cores` | 各核心的 `core`、`co` 和布尔标记 `reference`、`stopped`、`aligned`。 |
+| `before_mhz`、`after_mhz`、`gain_mhz`、`before_v`、`after_v` | 对齐前后的频率、频率变化和实际用于对齐的电压（V）。`start_co` 为负值时，对齐前的数据来自 CO 0 下的默认电压测量，否则在 `start_co` 下测得。 |
+| `before_mv`、`after_mv` | 同频下相对本 CCD 参考核的有符号电压偏差（mV）。参考核自身的偏差为 `null`。 |
+| `status`、`note` | 状态码（`error_stop`、`reference`、`unavailable`、`aligned`、`below_target` 或 `above_target`）和本地化说明。 |
+
+两组逐核数据都包含 CCD 内排名。`rank` 为数字排名，`rank_label` 将前两名均显示为 `#1`，之后从 `#3` 起显示。`medal` 为 `gold`、`silver` 或 `null`。缺失的排名为 `null`。是否修正 CO 应结合 `measurement.cores` 中的 `align_state` 判断，不能仅凭图表中的偏差再次降低 CO。
 
 **参数：**
 
@@ -114,7 +153,9 @@
 
 **可能影响系统**
 
-运行电压对齐，立即返回 ID 和最长用时，用 `get_test_result` 查看进度。它先把所有核心设为 `start_co`，再自动降低 CO，幅度常常远大于 5，直到同一 CCD 内各核心所需电压一致并达到频率平台。期间电脑必须空闲。可能死机，结果也没有经过稳定性测试。`done` 不代表已对齐，请检查结果中每个核心的 `align_state`：high 表示电压仍高于参考核心，low 表示降得过低。
+启动电压对齐，立即返回 `id` 和最长用时 `max_seconds`。程序先将每个启用核心的 CO 设为 `start_co`，再自动降低 CO，幅度常常超过 5 档。期间请保持电脑空闲。对齐过程中可能死机，对齐后的 CO 仍需做稳定性测试。
+
+当 `measurement.outcome` 为 `done` 时，逐个检查启用核心的 `align_state`。每个 CCD 分别统计 `high` 和 `low` 的合计数量，已达 `co_min` 的核心也要计入。若达到该 CCD 启用核心的一半，CPU Skill 会先提示用户关闭高负载程序，按原起始 CO 重新对齐，再考虑逐核修正。
 
 **参数：**
 
@@ -142,7 +183,7 @@
 
 **可能影响系统**
 
-写入所列核心的 CO，其他核心不变。每个核心每次最多降低 5。每项都必须填 `core` 和 `co`，即使值为 0 也不能省略。睡眠唤醒或重启后，用 `get_tuning` 重新核对。
+写入所列核心的 CO，其他核心不变。每个核心的 CO 每次最多降低 5 档。实测电压差 `align_delta_mv` 的单位是 mV。每项都必须填 `core` 和 `co`，即使值为 0 也不能省略。睡眠唤醒或重启后，用 `get_tuning` 重新核对。
 
 **参数：**
 
@@ -154,11 +195,17 @@
 
 **可能影响系统**
 
-只写入指定的 PBO 限制，上限见 `get_tuning` 的 `limits.pbo_ceiling`。请核对返回的 `verified`、`failed` 和 `pbo`，被 BIOS 锁定的限制可能保持旧值。
+只写入指定的 PBO 限制，上限见 `get_tuning` 的 `limits.pbo_ceiling`。主软件 4.1.2 起，请求了不支持的参数时返回 `unsupported`，写入前读不到请求项时返回 `read_failed`。这两种情况都不会写入任何参数。
+
+工具返回结果时，`written` 表示是否尝试过写入。主软件 4.1.2 起，`verification` 只列出请求项，每项包含请求值 `requested`、回读值 `actual`（可能为 `null`）、SMU 命令状态 `command`（原值已相同时为 `null`）和结果 `result`。结果分为 `matched`（匹配）、`mismatch`（不匹配）、`unavailable`（无法验证）和 `command_failed`（命令失败）。当前实际值见 `pbo`，读取状态见 `pbo_status`。
+
+只有所有请求项都匹配、命令执行和 CPPC 恢复都成功，才会返回 `verified: true`。`failed` 列出失败的参数名，CPPC 恢复失败时还会包含 `cppc_max_perf_restore`。旧版本在回读缺失或不符时仍可能返回 `verified: true`。请将每个请求值与 `pbo` 及重新调用 `get_tuning` 取得的读数逐项核对。不要为了让读数匹配而重复写入。
+
+对于 PPT、TDC 和 EDC，还要核对 `get_monitor` 的最新有效读数或下一次测试的 `test.stats` 中对应的上限。请分别说明哪些值不匹配、哪些值无法读取。仅凭 `null` 无法判断 BIOS 是否锁定了该项。
 
 **参数：**
 
-- `fmax`（integer，可选）：FMax，单位 MHz，25 的倍数，不支持 Ryzen 5000
+- `fmax`（integer，可选）：Fmax，单位 MHz，25 的倍数。请求修改前先检查 `pbo.fmax` 和 `limits.pbo_ceiling.fmax`。
 - `ppt`（integer，可选）：PPT，单位 W
 - `edc`（integer，可选）：EDC，单位 A
 - `tdc`（integer，可选）：TDC，单位 A
@@ -223,16 +270,20 @@
 
 ## 配置和软件设置
 
+调用 `save_profile` 或 `load_profile` 时，`co`、`pbo` 和 `cs` 中至少一项应设为 `true`。
+
 ### `save_profile`
 
 **可能影响系统**
 
 把 CPU 当前的参数保存为软件配置，覆盖已保存的值，并返回保存的内容。开机应用会写入这些值。只能在用户同意后保存通过稳定性测试的值。
 
+主软件 4.1.2 起，保存 PBO 时会跳过不支持的参数，无可保存项时返回 `unsupported`。任一支持项无法读取时，返回 `read_failed`，所选配置均保持原样。请检查 `get_tuning` 和 `get_log`。仅凭 Fmax 为 `null` 无法确定失败原因。开启开机应用前，请确认保存的值与通过测试的参数一致。
+
 **参数：**
 
 - `co`（boolean，可选）：保存 CO
-- `pbo`（boolean，可选）：保存 FMax、PPT、EDC 和 TDC，不保存 Scalar
+- `pbo`（boolean，可选）：保存 Fmax、PPT、EDC 和 TDC，不保存 Scalar
 - `cs`（boolean，可选）：保存 Curve Shaper
 
 ### `load_profile`
@@ -242,7 +293,7 @@
 **参数：**
 
 - `co`（boolean，可选）：载入 CO
-- `pbo`（boolean，可选）：载入 FMax、PPT、EDC 和 TDC
+- `pbo`（boolean，可选）：载入 Fmax、PPT、EDC 和 TDC
 - `cs`（boolean，可选）：载入 Curve Shaper
 
 ### `set_startup`
