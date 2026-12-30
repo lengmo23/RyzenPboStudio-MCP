@@ -3,8 +3,11 @@ using Microsoft.Extensions.Hosting;
 using ModelContextProtocol;
 using RyzenPboStudio.Mcp;
 
-// The tools' own parameter types come from generated metadata.
-var json = new System.Text.Json.JsonSerializerOptions(McpJsonUtilities.DefaultOptions);
+// Reject misspelled fields inside typed arguments such as steps and cores.
+var json = new System.Text.Json.JsonSerializerOptions(McpJsonUtilities.DefaultOptions)
+{
+    UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+};
 json.TypeInfoResolverChain.Add(StudioJson.Default);
 
 // The empty builder reads no appsettings.json from the client's folder and logs nothing to stdout, which carries the MCP messages.
@@ -18,5 +21,6 @@ builder.Services.AddMcpServer(o =>
             "interrupted by a crash. Unstable CO values can crash the PC, so change values in small steps and run a test after each change.";
     })
     .WithStdioServerTransport()
+    .WithRequestFilters(filters => filters.AddCallToolFilter(StudioTools.CheckArguments))
     .WithTools<StudioTools>(json);
 await builder.Build().RunAsync();

@@ -39,6 +39,24 @@ public sealed class StudioTools(StudioClient studio)
 
     private static CallToolResult Text(string text, bool error) => new() { Content = [new TextContentBlock { Text = text }], IsError = error };
 
+    // The SDK binds only the arguments it recognizes. Reject typos before it can forward a partial write.
+    internal static McpRequestHandler<CallToolRequestParams, CallToolResult> CheckArguments(
+        McpRequestHandler<CallToolRequestParams, CallToolResult> next) => async (request, ct) =>
+    {
+        if (request.MatchedPrimitive is McpServerTool tool && request.Params?.Arguments is { Count: > 0 } args)
+        {
+            var fields = tool.ProtocolTool.InputSchema.GetProperty("properties");
+            foreach (string key in args.Keys)
+            {
+                if (fields.TryGetProperty(key, out _)) continue;
+                string names = string.Join(", ", fields.EnumerateObject().Select(f => f.Name));
+                string hint = names.Length == 0 ? "This tool takes no arguments." : $"Supported arguments: {names}.";
+                return Text($"invalid_params: Unknown argument '{key}' for {tool.ProtocolTool.Name}. {hint}", true);
+            }
+        }
+        return await next(request, ct);
+    };
+
     [McpServerTool(Name = "get_status", ReadOnly = true, OpenWorld = false)]
     [Description("CPU and cores, the running test or measurement, an interrupted test, a test cut off by a crash that the user handed over to AI (handed_over_test), the last CO write, the startup switches, the program options, and why a test or write is blocked right now (blocked_by). labels maps English names of app controls to the names shown in the app; lang_file is the language file for looking up others, null in English. Call this first, and again after any crash, restart or lost connection.")]
     public Task<CallToolResult> GetStatus(CancellationToken ct) => Run("get_status", null, true, ct);
